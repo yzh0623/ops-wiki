@@ -58,6 +58,13 @@ EN = {
     '无权访问此节点': 'You are not allowed to access this node',
     '无权操作此节点': 'You are not allowed to modify this node',
     '无权删除此节点': 'You are not allowed to delete this node',
+    # API Key / API keys
+    'API 密钥仅有只读权限': 'API keys are read-only',
+    '该文档已开启文档保护，API 无法读取': 'This document is protected and cannot be read via the API',
+    '锁定文章无法通过 API 读取': 'Locked articles cannot be read via the API',
+    'api_hidden 必须为布尔值': 'api_hidden must be a boolean',
+    '文档保护已开启，API 将无法读取': 'Document protection enabled; the API can no longer read it',
+    '文档保护已关闭，API 恢复读取': 'Document protection disabled; the API can read it again',
     '只有所有者才能编辑此节点': 'Only the owner can edit this node',
     '只有所有者才能分享此节点': 'Only the owner can share this node',
     '只有所有者才能取消分享': 'Only the owner can cancel sharing',

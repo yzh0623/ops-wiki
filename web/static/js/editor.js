@@ -195,7 +195,15 @@ const WikiEditor = (() => {
   function markdownToHtml(md) {
     if (typeof marked !== 'undefined') {
       try {
-        return marked.parse(md || '');
+        const html = marked.parse(md || '');
+        // 存储型 XSS 防线：用户 Markdown 渲染结果必须经过 DOMPurify 消毒后再进预览。
+        // 使用默认配置：拦截 script/iframe/事件属性，同时保留 KaTeX 所需的 style 与 MathML。
+        // Stored-XSS guard: sanitize rendered user Markdown with DOMPurify (default profile
+        // keeps KaTeX styles/MathML while stripping scripts, iframes and event handlers).
+        if (typeof DOMPurify !== 'undefined') {
+          return DOMPurify.sanitize(html);
+        }
+        return html;
       } catch (e) {
         return '<p>' + I18n.t('editor.renderFailed') + '</p>';
       }

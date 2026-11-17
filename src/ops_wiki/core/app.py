@@ -14,7 +14,8 @@ image route, and initialise the database plus the vector tables.
 import os
 import logging
 
-from flask import Flask, send_from_directory
+from flask import Flask, g, jsonify, request, send_from_directory
+from flask_login import current_user, login_required
 
 from .extensions import db, login_manager
 from .config import Config
@@ -41,7 +42,10 @@ def create_app() -> Flask:
     os.makedirs(images_dir, exist_ok=True)
 
     @app.route('/images/<path:filename>')
+    @login_required
     def serve_image(filename):
+        # 图片可能含文章私密内容，未登录一律不可访问（<img> 会自动携带会话 Cookie）
+        # Article images can be private; require a session (the <img> tag sends cookies)
         return send_from_directory(images_dir, filename)
 
     db.init_app(app)
@@ -54,6 +58,28 @@ def create_app() -> Flask:
     def load_user(user_id):
         from ..models import User
         return User.query.get(int(user_id))
+
+    # API Key 鉴权（X-API-Key / Bearer）：仅读取场景的机器对接
+    # API key auth (X-API-Key / Bearer) for read-only machine integration
+    @login_manager.request_loader
+    def load_user_from_request(req):
+        from ..services.api_key import authenticate
+        result = authenticate()
+        return result[0] if result else None
+
+    # 全局只读守卫：API Key 一律禁止写方法，写入只能由用户经 Web 界面完成
+    # Global read-only guard: API keys can never write; writes go through the web UI
+    @app.before_request
+    def _enforce_api_key_read_only():
+        if request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return None
+        # 访问方法以强制完成鉴权解析（session 或 API Key），再判断来源
+        # Call a method to force auth resolution (session or API key);
+        # get_id() works for both UserMixin and AnonymousUserMixin
+        _ = current_user.get_id()
+        if getattr(g, 'auth_via_api_key', False):
+            return jsonify({'error': 'API 密钥仅有只读权限'}), 403
+        return None
 
     # SQLite 默认不开外键约束，手动打开；同时在每个连接上加载 sqlite-vec 扩展
     # SQLite does not enforce foreign keys by default; also load sqlite-vec per connection
@@ -137,6 +163,7 @@ def _migrate_schema() -> None:
     migrations = {
         'is_locked': 'BOOLEAN NOT NULL DEFAULT 0',
         'lock_password_hash': 'TEXT',
+        'api_hidden': 'BOOLEAN NOT NULL DEFAULT 0',
     }
     for col, ddl in migrations.items():
         if col not in existing:

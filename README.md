@@ -23,6 +23,32 @@
 
 ---
 
+## 2026-11-17 升级：API Key 只读对接 · 文档保护 · 安全加固
+
+> 本次升级的核心目的：**为后续与智能体（ai-coach）对接做准备**——让机器能够安全地读取知识库，同时把"哪些内容不给机器看"的决定权留给用户。
+
+### 1. API Key 只读对接体系
+
+- 新增 `api_key` 表与 `X-API-Key`（或 `Authorization: Bearer`）鉴权链路，与 Session 登录互不影响；
+- **全局只读强制**：携带 Key 的任何 `POST / PUT / DELETE` 一律 403，写入只能由用户经 Web 界面完成；
+- Key 只存 sha256 哈希与前缀，明文仅创建时显示一次；支持吊销与过期时间；
+- 管理命令：`python scripts/manage_api_key.py create|list|revoke`（用法见下方「API 概览」）。
+
+### 2. 文档保护（右键菜单）
+
+- 树形右键菜单新增「文档保护」开关（仅所有者可见）；开启后该节点及其整棵子树：
+  - 对 API **不可见**（列表隐藏）且**不可读**（详情 403）、标题/语义检索排除；
+  - Web 端完全不受影响，树中以盾牌图标标记；
+- 底层为 `node.api_hidden` 字段，旧库自动补列。
+
+### 3. 安全加固与性能优化
+
+- **预览防 XSS**：Markdown 渲染结果接入本地化 DOMPurify 消毒（`web/static/vendor/purify.min.js`）；
+- **SECRET_KEY 支持环境变量** `OPS_WIKI_SECRET_KEY` 注入，避免密钥随仓库扩散；
+- **图片接口加鉴权**：`/images/<file>` 未登录返回 401（文章配图可能是私密内容）；
+- **SQL 静态化**：语义检索两条完整参数化语句，杜绝字符串拼接；
+- **性能**：文档树构建、授权祖先链回溯、被分享者列表三处由 O(n²) 优化为 O(n)/批量查询。
+
 ## 免责声明与使用须知
 - **开源授权**：本项目基于 `MIT` 协议开放源码，仅供技术研究与学习交流，著作权归作者所有。
 - **合规责任归属**：任何部署、修改或对外提供服务者，须独立确保符合《网络安全法》《个人信息保护法》服务相关规定。内容安全过滤、用户数据隐私保护均由使用者自行负责。
@@ -349,6 +375,31 @@ ops-wiki/
 | POST | `/login` | 登录（需已激活） |
 | POST | `/logout` | 登出 |
 | GET | `/me` | 当前用户信息 |
+
+### API Key（只读机器对接）
+
+供 ai-coach 等机器调用方使用的**只读**密钥，与 Session 登录互不影响：
+
+- 请求头：`X-API-Key: <明文>`（或 `Authorization: Bearer <明文>`）
+- **全局只读**：携带 API Key 的任何 `POST / PUT / DELETE` 一律返回 403，写入只能由用户经 Web 界面完成
+- Key 等价于其所属用户的只读身份，按该用户的节点权限过滤（所有者 + 被授权节点）
+- **API 不可读范围**：右键菜单「文档保护」开启的节点及其子树（列表隐藏、详情 403、检索排除）；锁定文章（详情 403、检索排除）。Web 端不受影响
+- 明文只在创建时显示一次，库中只存 sha256 哈希；支持吊销与可选过期时间
+
+管理（在 conda `wiki` 环境执行）：
+
+```bash
+python scripts/manage_api_key.py create --user <email> --name ai-coach [--days 365]
+python scripts/manage_api_key.py list
+python scripts/manage_api_key.py revoke <key_id>
+```
+
+调用示例：
+
+```bash
+curl -H "X-API-Key: owk_xxx" "http://127.0.0.1:5100/api/nodes?flat=true"
+curl -H "X-API-Key: owk_xxx" "http://127.0.0.1:5100/api/nodes/semantic-search?q=部署&limit=5"
+```
 
 ### 文档 `/api`
 

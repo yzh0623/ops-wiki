@@ -156,6 +156,12 @@ const Tree = (() => {
         html += `<span class="tree-icon tree-lock-icon" title="${I18n.t('tree.locked')}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>`;
       }
 
+      // API 保护标识（文档保护开启时显示，提示该内容对 API 隐藏）
+      // Document-protection badge: this node is hidden from API access
+      if (node.api_hidden) {
+        html += `<span class="tree-icon tree-api-icon" title="${I18n.t('tree.apiHidden')}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span>`;
+      }
+
       // Title
       html += `<span class="tree-label">${escapeHtml(node.title)}</span>`;
 
@@ -727,8 +733,21 @@ const Tree = (() => {
     const batchAuthItem = menu.querySelector('[data-action="batch-authorize"]');
     const batchRevokeItem = menu.querySelector('[data-action="batch-revoke"]');
     const transferItem = menu.querySelector('[data-action="transfer"]');
+    const apiProtectItem = menu.querySelector('[data-action="api-protect"]');
 
     deleteItem.style.display = isOwner ? '' : 'none';
+
+    // 文档保护：仅所有者可用，文案随当前状态切换
+    // Document protection: owner only; label follows the current state
+    if (apiProtectItem) {
+      apiProtectItem.style.display = isOwner ? '' : 'none';
+      if (isOwner && node) {
+        const stateKey = node.api_hidden ? 'tree.apiProtectOn' : 'tree.apiProtectOff';
+        const label = apiProtectItem.querySelector('span');
+        label.setAttribute('data-i18n', stateKey);
+        label.textContent = I18n.t(stateKey);
+      }
+    }
 
     // Batch operations
     const showAuthSection = hasOwnedSelection;
@@ -948,6 +967,31 @@ const Tree = (() => {
     }
   }
 
+  // ─── 文档保护：开启后 API（只读对接）无法读取该节点及其子树 ───
+  // ─── Document protection: when on, the API cannot read this node or its subtree ───
+
+  async function toggleApiProtect(id) {
+    const node = allNodes.find(n => n.id === id);
+    if (!node) return;
+    const next = !node.api_hidden;
+    try {
+      const res = await fetch(`/api/nodes/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_hidden: next }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        showToast(data.error || I18n.t('tree.apiProtectEnabled'), 'error');
+        return;
+      }
+      await loadTree();
+      showToast(I18n.t(next ? 'tree.apiProtectEnabled' : 'tree.apiProtectDisabled'), 'success');
+    } catch (e) {
+      showToast(I18n.t(next ? 'tree.apiProtectEnabled' : 'tree.apiProtectDisabled'), 'error');
+    }
+  }
+
   // ─── Context Menu Action Dispatcher ───
 
   function handleContextAction(action) {
@@ -969,6 +1013,9 @@ const Tree = (() => {
         break;
       case 'rename':
         renameNodeById(id);
+        break;
+      case 'api-protect':
+        toggleApiProtect(id);
         break;
       case 'delete':
         deleteNode(id);

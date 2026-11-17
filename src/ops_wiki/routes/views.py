@@ -17,6 +17,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 from ..core.extensions import db
 from ..models import Node, User, NodePermission as NodePerm
+from ..services import api_key
 from ..services.crypto import encrypt_content, decrypt_content
 from ..services.email_utils import send_notification
 from ..services import vector_store as vs
@@ -82,6 +83,7 @@ def _node_dict(node: Node) -> dict:
         'owner_id': node.owner_id,
         'sort_order': node.sort_order,
         'is_locked': bool(node.is_locked),
+        'api_hidden': bool(node.api_hidden),
         'created_at': node.created_at.isoformat() if node.created_at else None,
         'updated_at': node.updated_at.isoformat() if node.updated_at else None,
     }
@@ -121,14 +123,21 @@ def _drop_embedding(node_ids) -> None:
 # 递归构建树形结构
 # Recursively build the nested tree structure
 def _build_tree(nodes: list[Node], parent_id: int | None = None) -> list[dict]:
-    result = []
+    # 先按 parent_id 分组再递归，避免每个节点都全表扫描一次（O(n²) → O(n)）
+    # Group children by parent first, then recurse (O(n²) → O(n))
+    by_parent: dict = {}
     for node in nodes:
-        if node.parent_id == parent_id:
-            children = _build_tree(nodes, node.id)
+        by_parent.setdefault(node.parent_id, []).append(node)
+
+    def build(pid):
+        result = []
+        for node in by_parent.get(pid, []):
             entry = _node_dict(node)
-            entry['children'] = children
+            entry['children'] = build(node.id)
             result.append(entry)
-    return result
+        return result
+
+    return build(parent_id)
 
 
 # 递归收集所有后代节点 ID
@@ -232,6 +241,14 @@ def get_node(node_id):
     if not _can_access(node, current_user):
         return jsonify({'error': '无权访问此节点'}), 404
 
+    # API 只读对接：受保护子树与锁定文章一律不可读
+    # API-key access: protected subtrees and locked articles are unreadable
+    if api_key.is_api_request():
+        if _in_api_hidden_subtree(node):
+            return jsonify({'error': '该文档已开启文档保护，API 无法读取'}), 403
+        if node.type == 'article' and node.is_locked:
+            return jsonify({'error': '锁定文章无法通过 API 读取'}), 403
+
     data['owner_id'] = node.owner_id
     data['is_owner'] = (node.owner_id == current_user.id)
     data['locked'] = bool(node.is_locked)
@@ -263,16 +280,51 @@ def get_node(node_id):
     return jsonify(data), 200
 
 
+# 判断节点是否位于已开启文档保护的子树内（含自身）
+# Whether the node sits inside an API-protected subtree (including itself)
+def _in_api_hidden_subtree(node: Node) -> bool:
+    current: Node | None = node
+    while current is not None:
+        if current.api_hidden:
+            return True
+        current = current.parent
+    return False
+
+
+# API 视角下过滤受保护子树（祖先目录链保留，保证树仍能渲染）
+# Filter protected subtrees from the API's view (keep the ancestor chain so trees still render)
+def _filter_api_hidden(all_nodes: list[Node]) -> list[Node]:
+    roots = [n for n in all_nodes if n.api_hidden]
+    if not roots:
+        return all_nodes
+    hidden: set[int] = set()
+    stack = [n.id for n in roots]
+    while stack:
+        nid = stack.pop()
+        if nid in hidden:
+            continue
+        hidden.add(nid)
+        child_ids = Node.query.with_entities(Node.id).filter(Node.parent_id == nid).all()
+        stack.extend(c[0] for c in child_ids)
+    return [n for n in all_nodes if n.id not in hidden]
+
+
 # 收集有访问权限的用户列表（被分享者）
 # Collect the users a node is shared with
 def _grantee_list(node: Node) -> list[dict]:
     grantees = NodePerm.query.filter_by(node_id=node.id, is_active=True).all()
-    grantee_list = []
-    for g in grantees:
-        u = User.query.get(g.grantee_id)
-        if u:
-            grantee_list.append({'id': u.id, 'nickname': u.nickname or u.email})
-    return grantee_list
+    # 一次性批量取用户，避免每个被分享者各发一条查询
+    # Fetch all users in one batched query instead of one query per grantee
+    ids = [g.grantee_id for g in grantees]
+    if not ids:
+        return []
+    users = User.query.filter(User.id.in_(ids)).all()
+    by_id = {u.id: u for u in users}
+    return [
+        {'id': u.id, 'nickname': u.nickname or u.email}
+        for u in (by_id.get(gid) for gid in ids)
+        if u is not None
+    ]
 
 
 @views_bp.route('/nodes/<int:node_id>/unlock', methods=['POST'])
@@ -359,6 +411,14 @@ def update_node(node_id):
             node.is_locked = False
             node.lock_password_hash = None
 
+    # 文档保护开关：仅所有者可改；API 请求已在全局守卫中被 403 拒绝
+    # Document protection toggle: owner only; API requests are already rejected by the guard
+    if 'api_hidden' in data:
+        value = data['api_hidden']
+        if not isinstance(value, bool):
+            return jsonify({'error': 'api_hidden 必须为布尔值'}), 400
+        node.api_hidden = value
+
     db.session.commit()
     # 内容或标题变化会影响分块与向量，异步整篇重建
     # Content or title changes affect chunks and vectors, so rebuild asynchronously
@@ -398,25 +458,31 @@ def list_nodes():
     ).order_by(Node.sort_order, Node.created_at).all()
 
     # 把授权节点的父级链也补上，保证树能正常展示
-    # Add the ancestor chain of granted nodes so the tree renders correctly
-    parent_ids = set()
-    for node in all_nodes:
-        pid = node.parent_id
-        while pid is not None:
-            parent_ids.add(pid)
-            parent_node = Node.query.get(pid)
-            if parent_node:
-                pid = parent_node.parent_id
-            else:
-                break
-    if parent_ids:
-        chain_nodes = Node.query.filter(
-            Node.id.in_(parent_ids)
-        ).order_by(Node.sort_order, Node.created_at).all()
-        existing_ids = {n.id for n in all_nodes}
-        for cn in chain_nodes:
-            if cn.id not in existing_ids:
-                all_nodes.append(cn)
+    # 一次性取全量 id→node 映射后在内存里回溯祖先，避免逐个 Node.query.get()
+    # Add the ancestor chain of granted nodes so the tree renders correctly;
+    # load a full id→node map once and walk ancestors in memory
+    existing_ids = {n.id for n in all_nodes}
+    if all_nodes:
+        all_rows = Node.query.with_entities(
+            Node.id, Node.parent_id
+        ).all()
+        parent_of = {rid: rpid for rid, rpid in all_rows}
+        missing_parent_ids = set()
+        for node in all_nodes:
+            pid = node.parent_id
+            while pid is not None and pid not in existing_ids:
+                missing_parent_ids.add(pid)
+                pid = parent_of.get(pid)
+        if missing_parent_ids:
+            chain_nodes = Node.query.filter(
+                Node.id.in_(missing_parent_ids)
+            ).order_by(Node.sort_order, Node.created_at).all()
+            all_nodes.extend(chain_nodes)
+
+    # API 只读对接：隐藏已开启文档保护的节点及其整棵子树
+    # API-key access: hide nodes with document protection on, plus their subtrees
+    if api_key.is_api_request():
+        all_nodes = _filter_api_hidden(all_nodes)
 
     if flat:
         return jsonify({'nodes': [_node_dict(n) for n in all_nodes]}), 200
@@ -556,6 +622,10 @@ def search_nodes():
     )
     if type_filter in ('document', 'article'):
         query = query.filter(Node.type == type_filter)
+    # API 只读对接：排除受保护节点与锁定文章
+    # API-key access: exclude protected nodes and locked articles
+    if api_key.is_api_request():
+        query = query.filter(Node.api_hidden == False, Node.is_locked == False)  # noqa: E712
 
     nodes = query.order_by(Node.sort_order, Node.created_at).all()
     return jsonify({'nodes': [_node_dict(n) for n in nodes]}), 200
@@ -587,7 +657,10 @@ def semantic_search_nodes():
         return jsonify({'error': '语义检索初始化失败，请查看服务日志'}), 503
 
     try:
-        hits = vs.search(conn, query_vec, current_user.id, limit=limit)
+        hits = vs.search(
+            conn, query_vec, current_user.id, limit=limit,
+            exclude_api_hidden=api_key.is_api_request(),
+        )
     except Exception:
         logger.exception('语义检索查询失败')
         return jsonify({'error': '语义检索查询失败'}), 500

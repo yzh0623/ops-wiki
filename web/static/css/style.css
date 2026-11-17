@@ -2068,3 +2068,163 @@ mark.mark-current {
     width: 130px;
   }
 }
+
+/* ============================================================
+   UX Polish Layer — 体验打磨层（2026-11）
+   原则：动效服务于理解（≤250ms）；键盘可达；尊重系统减弱动态偏好
+   ============================================================ */
+
+:root {
+  --ease-smooth: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --focus-ring: 0 0 0 2px rgba(42, 86, 140, 0.35);
+  --scrollbar-thumb: rgba(100, 116, 139, 0.32);
+  --scrollbar-thumb-hover: rgba(100, 116, 139, 0.5);
+}
+
+/* 文字渲染：macOS 抗锯齿，中英文更细腻 */
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* 文本选区与品牌色呼应 */
+::selection {
+  background: rgba(42, 86, 140, 0.18);
+}
+
+/* 键盘可达性：Tab 聚焦时显示清晰焦点环，鼠标点击不出现 */
+:focus { outline: none; }
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: 6px;
+}
+
+/* 按钮微交互：轻按压反馈 */
+button {
+  transition: transform 0.12s var(--ease-smooth), filter 0.15s var(--ease-smooth),
+    background 0.15s var(--ease-smooth), color 0.15s var(--ease-smooth),
+    border-color 0.15s var(--ease-smooth);
+}
+button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 右键菜单：图标随悬停点亮主色 */
+.context-menu-item:hover svg {
+  color: var(--color-primary);
+}
+.context-menu-item:active {
+  background: var(--color-primary-subtle);
+}
+
+/* 树：悬停行圆角化 + 选中行左侧主色指示条 */
+.tree-item-content {
+  border-radius: 6px;
+  transition: background 0.12s var(--ease-smooth), color 0.12s var(--ease-smooth);
+}
+.sidebar-tree .tree-item.active > .tree-item-content,
+#tree-container .tree-item.active > .tree-item-content {
+  box-shadow: inset 2px 0 0 0 rgba(255, 255, 255, 0.65);
+}
+.tree-item-content:hover .tree-toggle {
+  color: inherit;
+}
+
+/* 文档保护标识：盾牌图标（树中可见，提示该内容对 API 隐藏） */
+.tree-api-icon {
+  color: #7fb5e8;
+  opacity: 0.9;
+}
+.tree-label-row .tree-api-icon,
+.tree-item-content .tree-api-icon {
+  flex-shrink: 0;
+}
+
+/* 编辑器预览：更舒适的阅读排版 */
+#html-preview {
+  line-height: 1.75;
+}
+#html-preview p {
+  margin: 0.7em 0;
+}
+#html-preview h1,
+#html-preview h2,
+#html-preview h3,
+#html-preview h4 {
+  letter-spacing: -0.01em;
+}
+#html-preview img {
+  max-width: 100%;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(15, 35, 66, 0.14);
+}
+#html-preview blockquote {
+  border-left: 3px solid var(--color-primary);
+  background: var(--color-bg-hover-row);
+  border-radius: 0 8px 8px 0;
+  padding: 8px 14px;
+  margin: 0.8em 0;
+  color: #3a4a63;
+}
+#html-preview pre {
+  border-radius: 8px;
+}
+#html-preview table {
+  border-collapse: collapse;
+  margin: 0.8em 0;
+}
+#html-preview th,
+#html-preview td {
+  border: 1px solid #dce4ef;
+  padding: 6px 12px;
+}
+#html-preview th {
+  background: var(--color-bg-hover-btn);
+}
+#html-preview hr {
+  border: 0;
+  border-top: 1px solid #e3eaf3;
+  margin: 1.2em 0;
+}
+#html-preview a {
+  color: var(--color-primary-hover);
+}
+
+/* 滚动条：细窄半透明，悬停加深 */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 8px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+/* 尊重系统"减弱动态效果"偏好 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+

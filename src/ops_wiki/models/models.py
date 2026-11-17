@@ -61,6 +61,9 @@ class Node(db.Model):
     # 锁定密码哈希（werkzeug pbkdf2），未锁定为 None
     # Hash of the lock passphrase (werkzeug pbkdf2); None when not locked
     lock_password_hash = db.Column(db.Text, nullable=True)
+    # 文档保护：开启后 API（只读对接）无法读取该节点及其整棵子树；Web 端不受影响
+    # Document protection: when on, the API cannot read this node or its subtree; the web UI is unaffected
+    api_hidden = db.Column(db.Boolean, default=False, nullable=False)
     sort_order = db.Column(db.Integer, default=0)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(
@@ -103,3 +106,47 @@ class NodePermission(db.Model):
 
     def __repr__(self) -> str:
         return f'<NodePermission node={self.node_id} grantee={self.grantee_id} active={self.is_active}>'
+
+
+# 机器对接用的只读 API Key：明文只在创建时返回一次，库中只存 sha256 哈希
+# Read-only API key for machine access; plaintext is shown once, only its sha256 hash is stored
+class ApiKey(db.Model):
+
+    __tablename__ = 'api_key'
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True
+    )
+    # 用途备注，如 ai-coach / family-companion
+    # Purpose note, e.g. ai-coach / family-companion
+    name = db.Column(db.String(80), nullable=False, default='default')
+    # sha256(明文) 的十六进制串，全局唯一
+    # Hex digest of sha256(plaintext); globally unique
+    key_hash = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    # 明文前缀，便于在列表中辨认（不足以还原明文）
+    # Plaintext prefix for identification (not enough to recover the key)
+    key_prefix = db.Column(db.String(16), nullable=False)
+    is_active = db.Column(db.Boolean, default=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    last_used_at = db.Column(db.DateTime, nullable=True)
+    # 可选过期时间；None 表示长期有效（仍受吊销控制）
+    # Optional expiry; None means valid until revoked
+    expires_at = db.Column(db.DateTime, nullable=True)
+
+    user = db.relationship('User', backref=db.backref('api_keys', lazy='dynamic'))
+
+    def to_dict(self) -> dict:
+        return {
+            'id': self.id,
+            'user_id': self.user_id,
+            'name': self.name,
+            'key_prefix': self.key_prefix,
+            'is_active': bool(self.is_active),
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+            'last_used_at': self.last_used_at.isoformat() if self.last_used_at else None,
+            'expires_at': self.expires_at.isoformat() if self.expires_at else None,
+        }
+
+    def __repr__(self) -> str:
+        return f'<ApiKey {self.key_prefix}… user={self.user_id}>'

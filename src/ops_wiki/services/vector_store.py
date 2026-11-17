@@ -169,44 +169,79 @@ def stats(conn: sqlite3.Connection) -> dict:
 
 # 向量近邻检索：按权限过滤、排除锁定文章，每个节点只保留最佳命中
 # KNN search: filter by permission, skip locked articles, keep one hit per node
+# exclude_api_hidden: 额外排除已开启文档保护的节点（API 只读对接场景）
+# exclude_api_hidden: additionally skip API-protected nodes (read-only machine access)
 # 返回 [{node_id, chunk_index, text, distance}]
+# Web 端检索 SQL：不排除文档保护节点（所有者/被授权者在 Web 端可见可搜）
+# Web-side search SQL: document protection does not apply to the web UI
+_SQL_SEARCH = '''
+    SELECT vc.node_id AS node_id,
+           vc.chunk_index AS chunk_index,
+           vc.text AS text,
+           k.distance AS distance
+    FROM (
+        SELECT rowid, distance
+        FROM vec_node_chunk
+        WHERE embedding MATCH ?
+        ORDER BY distance
+        LIMIT ?
+    ) k
+    JOIN node_chunk vc ON vc.id = k.rowid
+    JOIN node n ON n.id = vc.node_id
+    WHERE n.is_locked = 0
+      AND (
+          n.owner_id = ?
+          OR EXISTS (
+              SELECT 1 FROM node_permission p
+              WHERE p.node_id = n.id AND p.grantee_id = ? AND p.is_active = 1
+          )
+      )
+    ORDER BY k.distance
+'''
+
+# API 只读检索 SQL：额外排除已开启文档保护的节点
+# API-side search SQL: additionally excludes document-protected nodes
+_SQL_SEARCH_API = '''
+    SELECT vc.node_id AS node_id,
+           vc.chunk_index AS chunk_index,
+           vc.text AS text,
+           k.distance AS distance
+    FROM (
+        SELECT rowid, distance
+        FROM vec_node_chunk
+        WHERE embedding MATCH ?
+        ORDER BY distance
+        LIMIT ?
+    ) k
+    JOIN node_chunk vc ON vc.id = k.rowid
+    JOIN node n ON n.id = vc.node_id
+    WHERE n.is_locked = 0
+      AND n.api_hidden = 0
+      AND (
+          n.owner_id = ?
+          OR EXISTS (
+              SELECT 1 FROM node_permission p
+              WHERE p.node_id = n.id AND p.grantee_id = ? AND p.is_active = 1
+          )
+      )
+    ORDER BY k.distance
+'''
+
+
 def search(
     conn: sqlite3.Connection,
     query_vector: list[float],
     user_id: int,
     limit: int = 10,
     candidate_limit: int | None = None,
+    exclude_api_hidden: bool = False,
 ) -> list[dict]:
     # 候选池取大一些：长文档分块多，池子太小会被单个文档占满，去重后只剩一两个节点
     # Use a generous candidate pool: a single long article could otherwise fill it
     candidate_limit = candidate_limit or max(limit * 40, 200)
-    rows = conn.execute(
-        '''
-        SELECT vc.node_id AS node_id,
-               vc.chunk_index AS chunk_index,
-               vc.text AS text,
-               k.distance AS distance
-        FROM (
-            SELECT rowid, distance
-            FROM vec_node_chunk
-            WHERE embedding MATCH ?
-            ORDER BY distance
-            LIMIT ?
-        ) k
-        JOIN node_chunk vc ON vc.id = k.rowid
-        JOIN node n ON n.id = vc.node_id
-        WHERE n.is_locked = 0
-          AND (
-              n.owner_id = ?
-              OR EXISTS (
-                  SELECT 1 FROM node_permission p
-                  WHERE p.node_id = n.id AND p.grantee_id = ? AND p.is_active = 1
-              )
-          )
-        ORDER BY k.distance
-        ''',
-        (serialize(query_vector), candidate_limit, user_id, user_id),
-    ).fetchall()
+    sql = _SQL_SEARCH_API if exclude_api_hidden else _SQL_SEARCH
+    params = (serialize(query_vector), candidate_limit, user_id, user_id)
+    rows = conn.execute(sql, params).fetchall()
 
     # 每个节点只保留距离最小（最相关）的那一块
     # Keep only the nearest (most relevant) chunk per node

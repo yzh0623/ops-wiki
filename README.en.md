@@ -30,6 +30,32 @@ It organizes documents as a tree, gives you Markdown editing with live preview, 
 - **Limitation of liability**: The code is provided "as is", with no guarantee that it is defect-free or suitable for any particular scenario. The author is not liable for any direct or indirect loss (including data loss, business interruption, or legal disputes) arising from use, deployment, or further development of this tool.
 - **Acceptance**: By using, modifying, distributing, or deploying this project, you confirm that you have fully understood and accepted this entire disclaimer.
 
+## Upgrade Notes — Nov 17, 2026: Read-only API Keys · Document Protection · Security Hardening
+
+> The goal of this upgrade is to **prepare for agent integration (ai-coach)**: let machines read the knowledge base safely, while leaving the choice of "what machines must not see" to the user.
+
+### 1. Read-only API key integration
+
+- New `api_key` table and `X-API-Key` (or `Authorization: Bearer`) auth chain, independent from session login;
+- **Read-only enforced globally**: any `POST / PUT / DELETE` with a key is rejected with 403; writes happen only through the web UI;
+- Keys store only a sha256 hash plus a prefix; plaintext is shown once at creation; revocation and expiry supported;
+- Management: `python scripts/manage_api_key.py create|list|revoke` (see "API Overview").
+
+### 2. Document protection (context menu)
+
+- The tree context menu gains a "Document protection" toggle (owner only); when enabled, the node and its entire subtree:
+  - become **invisible** to the API (excluded from listings), **unreadable** (403 on detail) and excluded from title/semantic search;
+  - remain fully usable in the web UI, marked with a shield icon in the tree;
+- Backed by a new `node.api_hidden` column, auto-migrated for existing databases.
+
+### 3. Security hardening and performance
+
+- **Preview XSS guard**: rendered Markdown is sanitised with a locally vendored DOMPurify (`web/static/vendor/purify.min.js`);
+- **SECRET_KEY via environment** (`OPS_WIKI_SECRET_KEY`) so it no longer has to live in code;
+- **Image route requires login**: `/images/<file>` returns 401 when anonymous (article images can be private);
+- **Static SQL**: semantic search uses two full parameterised statements, no string building;
+- **Performance**: tree building, granted-ancestor lookup and grantee listing optimised from O(n²) to O(n)/batched queries.
+
 ## Tech Stack
 
 | Layer | Choice |
