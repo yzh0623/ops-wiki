@@ -1940,6 +1940,22 @@ mark.mark-current {
   visibility: hidden;
 }
 
+/* 多选拖拽时的数量徽标 / Count badge for multi-node drags */
+.tree-drag-ghost .tree-drag-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  flex: 0 0 auto;
+}
+
 .tree-item.dragging > .tree-item-content {
   opacity: 0.35;
   outline: 2px dashed var(--color-primary);

@@ -102,14 +102,17 @@ const Auth = (() => {
     const userInfo = document.getElementById('user-info');
     const btnLogout = document.getElementById('btn-logout');
     const btnAdmin = document.getElementById('btn-admin');
+    const btnFixImages = document.getElementById('btn-fix-images');
     if (currentUser) {
       userInfo.textContent = currentUser.nickname || currentUser.email;
       btnLogout.style.display = 'inline-block';
       btnAdmin.style.display = currentUser.is_admin ? 'inline-block' : 'none';
+      if (btnFixImages) btnFixImages.style.display = 'inline-block';
     } else {
       userInfo.textContent = '';
       btnLogout.style.display = 'none';
       btnAdmin.style.display = 'none';
+      if (btnFixImages) btnFixImages.style.display = 'none';
     }
   }
 

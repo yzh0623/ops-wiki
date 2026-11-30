@@ -46,7 +46,17 @@ def create_app() -> Flask:
     def serve_image(filename):
         # 图片可能含文章私密内容，未登录一律不可访问（<img> 会自动携带会话 Cookie）
         # Article images can be private; require a session (the <img> tag sends cookies)
-        return send_from_directory(images_dir, filename)
+        resp = send_from_directory(images_dir, filename)
+        # SVG 可能来自第三方下载：直接打开时用 CSP 沙箱禁止脚本，避免存储型 XSS；
+        # <img> 引用本身不会执行 SVG 脚本，这里防的是在地址栏直接访问文件。
+        # Downloaded SVGs may come from third parties: sandbox them so a direct
+        # visit cannot run scripts (an <img> reference never executes them).
+        if filename.lower().endswith('.svg'):
+            resp.headers['Content-Security-Policy'] = (
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
+            )
+            resp.headers['X-Content-Type-Options'] = 'nosniff'
+        return resp
 
     db.init_app(app)
     login_manager.init_app(app)

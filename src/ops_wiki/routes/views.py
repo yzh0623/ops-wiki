@@ -10,6 +10,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+import shutil
+import subprocess
+import tempfile
+from urllib.parse import urlparse
 
 from flask import Blueprint, request, jsonify, render_template, current_app
 from flask_login import login_required, current_user
@@ -22,6 +27,7 @@ from ..services.crypto import encrypt_content, decrypt_content
 from ..services.email_utils import send_notification
 from ..services import vector_store as vs
 from ..services.embedding import embed_query, embedding_available
+from ..services.remote_images import localize_markdown, localize_one
 
 import random
 import string
@@ -61,6 +67,22 @@ def _save_image_bytes(img_bytes: bytes, ext: str) -> tuple[str, str]:
     with open(os.path.join(images_dir, fname), 'wb') as f:
         f.write(img_bytes)
     return fname, f'images/{fname}'
+
+
+# 导入 Markdown 时把外链图片抓到本地；失败时保留原始外链，不阻断导入
+# Localise remote images during Markdown import; failures keep the original URL
+def _localize_markdown_images(content: str) -> str:
+    if not content:
+        return content
+    try:
+        new_content, report = localize_markdown(content, _save_image_bytes)
+    except Exception:
+        logger.exception('外链图片本地化异常，保留原始内容')
+        return content
+    if report.images:
+        logger.info('导入外链图片：识别 %d，成功 %d，失败 %d',
+                    report.images, report.saved, report.failed)
+    return new_content
 
 
 @views_bp.record_once
@@ -574,6 +596,116 @@ def move_node(node_id):
     return jsonify(_node_dict(node)), 200
 
 
+@views_bp.route('/nodes/batch-move', methods=['POST'])
+@login_required
+# 批量移动节点到同一个新父节点下（左侧树多选拖拽使用）
+# Move several nodes under the same new parent (used by multi-select tree drag)
+def batch_move_nodes():
+    data = request.get_json(silent=True) or {}
+    raw_ids = data.get('node_ids')
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return jsonify({'error': '请选择要移动的节点'}), 400
+    if len(raw_ids) > 500:
+        return jsonify({'error': '一次最多移动 500 个节点'}), 400
+
+    node_ids = []
+    for value in raw_ids:
+        try:
+            nid = int(value)
+        except (TypeError, ValueError):
+            return jsonify({'error': '节点参数无效'}), 400
+        if nid not in node_ids:
+            node_ids.append(nid)
+
+    parent_id = data.get('parent_id')
+    if parent_id is not None:
+        try:
+            parent_id = int(parent_id)
+        except (TypeError, ValueError):
+            return jsonify({'error': '目标节点不存在'}), 404
+        parent = Node.query.get(parent_id)
+        if not parent:
+            return jsonify({'error': '目标节点不存在'}), 404
+        if not _can_access(parent, current_user):
+            return jsonify({'error': '无权访问此节点'}), 403
+
+    nodes = Node.query.filter(Node.id.in_(node_ids)).all()
+    node_by_id = {n.id: n for n in nodes}
+    if len(node_by_id) != len(node_ids):
+        return jsonify({'error': '部分节点不存在'}), 404
+    for node in nodes:
+        if node.owner_id != current_user.id:
+            return jsonify({'error': '无权操作此节点'}), 403
+
+    # 同时选中祖先和后代时只移动祖先，后代随祖先一起走；与操作顺序无关
+    # When both an ancestor and its descendant are selected, move the ancestor only
+    selected = set(node_ids)
+    parent_of = dict(db.session.query(Node.id, Node.parent_id).all())
+
+    def has_selected_ancestor(nid):
+        cur = parent_of.get(nid)
+        seen = set()
+        while cur is not None and cur not in seen:
+            if cur in selected:
+                return True
+            seen.add(cur)
+            cur = parent_of.get(cur)
+        return False
+
+    effective_ids = [nid for nid in node_ids if not has_selected_ancestor(nid)]
+
+    # 目标不能是自身，也不能落在任一被移动节点的子树内
+    # The target cannot be the node itself or any descendant of a moved node
+    if parent_id in effective_ids:
+        return jsonify({'error': '不能移动到自身'}), 400
+    if parent_id is not None:
+        ancestors = set()
+        cur = parent_id
+        seen = set()
+        while cur is not None and cur not in seen:
+            ancestors.add(cur)
+            seen.add(cur)
+            cur = parent_of.get(cur)
+        if any(nid in ancestors for nid in effective_ids):
+            return jsonify({'error': '不能移动到子节点下'}), 400
+
+    # 目标下同名节点会让 UNIQUE(parent_id, title) 直接 500，这里提前返回 409
+    # A duplicate title under the target would violate UNIQUE(parent_id, title)
+    target_children = Node.query.filter_by(parent_id=parent_id).all()
+    effective_set = set(effective_ids)
+    existing_titles = {c.title for c in target_children if c.id not in effective_set}
+    moving_titles = set()
+    for nid in effective_ids:
+        title = node_by_id[nid].title
+        if title in existing_titles or title in moving_titles:
+            return jsonify({'error': '目标节点下已存在同名节点'}), 409
+        moving_titles.add(title)
+
+    # 追加到目标末尾，避免沿用旧父节点下的 sort_order 造成顺序错乱
+    # Append to the target's end so old sibling order does not leak in
+    base_order = max(
+        ((c.sort_order or 0) for c in target_children if c.id not in effective_set),
+        default=0,
+    )
+    for offset, nid in enumerate(effective_ids, start=1):
+        node = node_by_id[nid]
+        node.parent_id = parent_id
+        node.sort_order = base_order + offset
+
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.exception('批量移动节点失败')
+        return jsonify({'error': '移动节点失败'}), 500
+
+    return jsonify({
+        'moved': len(effective_ids),
+        'ids': effective_ids,
+        'message': f'已移动 {len(effective_ids)} 个节点',
+    }), 200
+
+
 @views_bp.route('/nodes/<int:node_id>/rename', methods=['PUT'])
 @login_required
 # 重命名节点标题
@@ -867,6 +999,11 @@ def import_file():
         title = filename.rsplit('.', 1)[0]
         file.seek(0)
 
+        # Markdown 导入时把外部图片抓到本地，避免正文外链失效后一片空白
+        # Localise remote images on Markdown import so the article stays readable
+        if ext in ('.md', '.markdown'):
+            content = _localize_markdown_images(content)
+
         node = Node(
             title=title,
             parent_id=parent_id,
@@ -885,10 +1022,10 @@ def import_file():
             _schedule_embedding(node.id)
         return jsonify(_node_dict(node)), 201
 
-    # 处理 Word 文档
-    # Word documents
-    if ext == '.docx':
-        return _import_docx(file, parent_id if parent else None)
+    # 处理 Word 文档（.docx 与旧版 .doc）
+    # Word documents (.docx and legacy .doc)
+    if ext in ('.docx', '.doc'):
+        return _import_word(file, parent_id if parent else None, filename)
 
     # 处理 Excel 文件
     # Excel workbooks
@@ -898,113 +1035,35 @@ def import_file():
     return jsonify({'error': f'不支持的文件格式: {ext}'}), 400
 
 
-# 导入 Word 文档并转成 Markdown（图片保留在文档原始位置）
-# Import a Word document as Markdown, keeping images in their original position
-def _import_docx(file, parent_id):
+# 导入 Word 文档并转成 Markdown（.docx 直接解析，旧版 .doc 先转换）
+# Import a Word document as Markdown (.docx is parsed directly, legacy .doc is converted first)
+def _import_word(file, parent_id, original_filename=None):
     try:
         import docx  # type: ignore
-        from docx.oxml.ns import qn  # type: ignore
     except ImportError:
         return jsonify({'error': '服务器未安装 python-docx'}), 500
 
+    filename = (original_filename or getattr(file, 'filename', '') or 'unnamed').strip()
+    title = filename.rsplit('.', 1)[0] if '.' in filename else filename
+
+    work_dir = tempfile.mkdtemp(prefix='ops-wiki-word-')
     try:
-        doc = docx.Document(file)
-    except Exception:
-        return jsonify({'error': '无法解析该 Word 文档'}), 400
+        try:
+            source = _prepare_word_source(file, work_dir)
+        except _WordInvalidFormat:
+            return jsonify({'error': '无法解析该 Word 文档'}), 400
+        except _WordConverterUnavailable:
+            return jsonify({'error': '导入 .doc 需要安装 LibreOffice'}), 500
+        except _WordConversionFailed:
+            return jsonify({'error': 'Word 文档转换失败'}), 400
 
-    # 第一步：预提取所有图片并保存到统一图片目录，建立 rId → markdown 图片引用的映射
-    # Step 1: extract every image into the shared directory and map rId to Markdown
-    image_rels = {}
-    for rel_id, rel in doc.part.rels.items():
-        if 'image' in rel.reltype:
-            try:
-                img = rel.target_part
-                img_bytes = img.blob
-                ext = os.path.splitext(img.partname)[1]
-                if not ext:
-                    ext = '.png'
-                # 统一重命名后存入个人数据资产 imgs 目录
-                # Rename and store it in the personal asset image directory
-                fname, url = _save_image_bytes(img_bytes, ext)
-                image_rels[rel_id] = f'![image]({url})'
-            except Exception:
-                pass
-
-    # 第二步：逐段落处理，在原始位置插入图片
-    # Step 2: walk paragraphs and insert images where they appear
-    md_parts = []
-    for para in doc.paragraphs:
-        style = para.style.name if para.style else ''
-        para_element = para._element
-
-        # 检测段落是否包含图片（<w:drawing> 元素）
-        # Detect whether a paragraph contains a drawing
-        drawings = para_element.findall(f'.//{qn("w:drawing")}')
-
-        if not drawings:
-            # 无图片，使用简单的文本提取
-            # No image: take the plain text
-            text = para.text.strip()
-            if not text:
-                md_parts.append('')
-                continue
-            if 'Heading 1' in style:
-                md_parts.append(f'# {text}')
-            elif 'Heading 2' in style:
-                md_parts.append(f'## {text}')
-            elif 'Heading 3' in style:
-                md_parts.append(f'### {text}')
-            elif 'Heading 4' in style:
-                md_parts.append(f'#### {text}')
-            else:
-                md_parts.append(text)
-        else:
-            # 包含图片，逐 run 处理以保持图片在文档中的原始位置
-            # Has images: walk runs so each image keeps its position
-            line_parts = []
-            seen_rids = set()  # 避免重复处理（如 mc:AlternateContent）
-
-            for run_element in para_element.findall(qn('w:r')):
-                # 按文档顺序遍历 run 的子元素，保证文本和图片的相对位置
-                # Walk the run's children in document order to keep text and images aligned
-                for child in run_element:
-                    if child.tag == qn('w:drawing'):
-                        # 处理图片
-                        # Handle the image
-                        for blip in child.findall(f'.//{qn("a:blip")}'):
-                            embed = blip.get(qn('r:embed'))
-                            if embed and embed in image_rels and embed not in seen_rids:
-                                seen_rids.add(embed)
-                                line_parts.append(image_rels[embed])
-                    elif child.tag == qn('w:t'):
-                        text = child.text
-                        if text and text.strip():
-                            line_parts.append(text.strip())
-
-            if line_parts:
-                # 检查是否是标题段落
-                # Map heading styles to Markdown headings
-                heading_prefix = ''
-                if 'Heading 1' in style:
-                    heading_prefix = '# '
-                elif 'Heading 2' in style:
-                    heading_prefix = '## '
-                elif 'Heading 3' in style:
-                    heading_prefix = '### '
-                elif 'Heading 4' in style:
-                    heading_prefix = '#### '
-
-                for i, part in enumerate(line_parts):
-                    if i == 0 and heading_prefix and not part.startswith('!['):
-                        md_parts.append(f'{heading_prefix}{part}')
-                    else:
-                        md_parts.append(part)
-            else:
-                md_parts.append('')
-
-    content = '\n'.join(md_parts)
-    title = file.filename.rsplit('.', 1)[0] if hasattr(file, 'filename') else '导入文档'
-    file.seek(0)
+        try:
+            doc = docx.Document(source)
+        except Exception:
+            return jsonify({'error': '无法解析该 Word 文档'}), 400
+        content = _docx_to_markdown(doc)
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
 
     node = Node(
         title=title,
@@ -1020,8 +1079,249 @@ def _import_docx(file, parent_id):
 
     db.session.add(node)
     db.session.commit()
-    _schedule_embedding(node.id)
+    if content:
+        _schedule_embedding(node.id)
     return jsonify(_node_dict(node)), 201
+
+
+class _WordConverterUnavailable(Exception):
+    '''系统里没有安装 LibreOffice。'''
+
+
+class _WordConversionFailed(Exception):
+    '''转换工具存在，但没有产出可用文件。'''
+
+
+class _WordInvalidFormat(Exception):
+    '''文件头和扩展名都不像 Word 文档。'''
+
+
+_OLE_SIGNATURE = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
+
+
+# 准备 Word 源文件：ZIP（docx）直接解析；旧版 .doc（OLE/RTF）用 LibreOffice 转 docx
+# Prepare the Word source: ZIP/.docx is parsed directly; legacy .doc (OLE/RTF) is
+# converted to docx with LibreOffice
+def _prepare_word_source(file, work_dir):
+    file.seek(0)
+    signature = file.read(8)
+    file.seek(0)
+
+    # ZIP 头：标准 .docx（也兼容把 .doc 误命名成 zip 容器的情况）
+    if signature[:4] == b'PK\x03\x04':
+        return file
+
+    # 旧版 Word 97-2003 是 OLE 复合文档；RTF 也常被保存成 .doc
+    is_ole = signature == _OLE_SIGNATURE
+    is_rtf = signature.lstrip().lower().startswith(b'{\\rtf')
+    if not (is_ole or is_rtf):
+        raise _WordInvalidFormat()
+
+    src_path = os.path.join(work_dir, 'input.doc')
+    file.save(src_path)
+
+    converted = _convert_with_libreoffice(src_path, work_dir)
+    if converted:
+        return converted
+
+    if not _find_soffice():
+        raise _WordConverterUnavailable()
+    raise _WordConversionFailed()
+
+
+# 查找 LibreOffice 命令：PATH 优先，其次 macOS 默认安装位置
+# Locate LibreOffice: PATH first, then the default macOS install location
+def _find_soffice():
+    found = shutil.which('soffice') or shutil.which('libreoffice')
+    if found:
+        return found
+    mac_path = '/Applications/LibreOffice.app/Contents/MacOS/soffice'
+    return mac_path if os.path.isfile(mac_path) else None
+
+
+# LibreOffice 无头转换（跨平台；未安装时返回 None）
+# LibreOffice headless conversion (cross-platform; returns None when unavailable)
+def _convert_with_libreoffice(src_path, work_dir):
+    soffice = _find_soffice()
+    if not soffice:
+        return None
+
+    out_path = os.path.join(work_dir, 'input.docx')
+    profile_dir = os.path.abspath(os.path.join(work_dir, 'lo-profile'))
+    cmd = [
+        soffice,
+        '--headless',
+        '--norestore',
+        f'-env:UserInstallation=file://{profile_dir}',
+        '--convert-to', 'docx',
+        '--outdir', work_dir,
+        src_path,
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=120)
+    except Exception:
+        logger.warning('LibreOffice Word 转换失败', exc_info=True)
+        return None
+    if proc.returncode == 0 and os.path.isfile(out_path):
+        return out_path
+    logger.warning('LibreOffice Word 转换未产出文件: %s', (proc.stderr or b'')[:500])
+    return None
+
+
+# 把 python-docx 文档转成 Markdown：段落/图片/链接块之间统一空一行
+# Convert a python-docx document to Markdown with a blank line between blocks
+def _docx_to_markdown(doc):
+    from docx.oxml.ns import qn  # type: ignore
+
+    image_rels = _collect_docx_images(doc)
+    blocks = []
+    for para in doc.paragraphs:
+        style = para.style.name if para.style else ''
+        blocks.extend(_docx_paragraph_blocks(para, style, image_rels, qn))
+    return _join_markdown_blocks(blocks)
+
+
+# 预提取 Word 内嵌/外链图片，建立 rId → Markdown 图片引用的映射
+# Pre-extract embedded/linked Word images and map each rId to a Markdown reference
+def _collect_docx_images(doc):
+    image_rels = {}
+    for rel_id, rel in doc.part.rels.items():
+        if 'image' not in rel.reltype:
+            continue
+        try:
+            if rel.is_external:
+                # 外链图片（Word 里「链接到文件」）：下载后与内嵌图片同样处理
+                # Linked images: download them like embedded ones
+                local_url = localize_one(rel.target_ref, _save_image_bytes)
+                if local_url:
+                    image_rels[rel_id] = f'![image]({local_url})'
+                continue
+
+            img = rel.target_part
+            ext = os.path.splitext(img.partname)[1] or '.png'
+            _fname, url = _save_image_bytes(img.blob, ext)
+            image_rels[rel_id] = f'![image]({url})'
+        except Exception:
+            logger.warning('Word 图片导入失败 rel=%s', rel_id, exc_info=True)
+    return image_rels
+
+
+# 把一个 Word 段落拆成 Markdown block：文本、超链接、图片按原始顺序保留
+# Split one Word paragraph into Markdown blocks, preserving text/link/image order
+def _docx_paragraph_blocks(para, style, image_rels, qn):
+    from docx.text.hyperlink import Hyperlink as DocxHyperlink  # type: ignore
+    from docx.text.run import Run as DocxRun  # type: ignore
+
+    heading_prefix = _heading_prefix(style)
+    blocks = []
+    text_buf = []
+    heading_applied = False
+    seen_rids = set()
+
+    def flush_text():
+        nonlocal text_buf, heading_applied
+        text = ''.join(text_buf).strip()
+        text_buf = []
+        if not text:
+            return
+        if heading_prefix and not heading_applied:
+            blocks.append(f'{heading_prefix}{text}')
+            heading_applied = True
+        else:
+            blocks.append(text)
+
+    def add_images(element):
+        for rid in _element_image_rids(element, qn):
+            if rid in image_rels and rid not in seen_rids:
+                seen_rids.add(rid)
+                flush_text()
+                blocks.append(image_rels[rid])
+
+    for item in para.iter_inner_content():
+        if isinstance(item, DocxHyperlink):
+            text = (item.text or '').strip()
+            if text:
+                url = _safe_md_url(item.url or '')
+                if url:
+                    text_buf.append(f'[{_escape_md_text(text)}]({_escape_md_url(url)})')
+                else:
+                    text_buf.append(text)
+            add_images(item._element)
+            continue
+
+        if not isinstance(item, DocxRun):
+            continue
+        for child in item._element:
+            if child.tag == qn('w:t'):
+                if child.text:
+                    text_buf.append(child.text)
+            elif child.tag == qn('w:tab'):
+                text_buf.append('\t')
+            elif child.tag in (qn('w:br'), qn('w:cr')):
+                text_buf.append(' ')
+            else:
+                # 图片可能包在 mc:AlternateContent 等容器里
+                add_images(child)
+
+    flush_text()
+    return blocks
+
+
+# 从 XML 元素里收集图片关系 id（DrawingML + 旧版 VML）
+# Collect image relationship ids from an XML element (DrawingML + legacy VML)
+def _element_image_rids(element, qn):
+    rids = []
+    for blip in element.iter(qn('a:blip')):
+        rid = blip.get(qn('r:embed')) or blip.get(qn('r:link'))
+        if rid:
+            rids.append(rid)
+    for imagedata in element.iter('{urn:schemas-microsoft-com:vml}imagedata'):
+        rid = imagedata.get(qn('r:id'))
+        if rid:
+            rids.append(rid)
+    return rids
+
+
+# Heading 样式 → Markdown 标题前缀（Title / Heading 1-6）
+# Heading style to Markdown prefix (Title / Heading 1-6)
+def _heading_prefix(style_name):
+    if not style_name:
+        return ''
+    style_name = style_name.strip()
+    if style_name.lower() == 'title':
+        return '# '
+    match = re.match(r'^Heading ([1-6])\b', style_name)
+    return ('#' * int(match.group(1)) + ' ') if match else ''
+
+
+# 只放行安全链接，避免把 javascript:/data: 写进 Markdown
+# Allow only safe link schemes so javascript:/data: never reaches Markdown
+def _safe_md_url(url):
+    url = (url or '').strip()
+    if not url:
+        return ''
+    url = url.split()[0]
+    scheme = urlparse(url).scheme.lower()
+    if scheme and scheme not in ('http', 'https', 'mailto'):
+        return ''
+    return url
+
+
+def _escape_md_text(text):
+    return text.replace('\\', '\\\\').replace('[', '\\[').replace(']', '\\]')
+
+
+def _escape_md_url(url):
+    return url.replace(' ', '%20').replace('(', '%28').replace(')', '%29')
+
+
+# Markdown block 之间统一空一行；收敛多余空行
+# Join Markdown blocks with exactly one blank line and collapse extra blank lines
+def _join_markdown_blocks(blocks):
+    cleaned = [b.strip() for b in blocks if b and b.strip()]
+    if not cleaned:
+        return ''
+    return re.sub(r'\n{3,}', '\n\n', '\n\n'.join(cleaned)).strip()
 
 
 # 导入 Excel 文件并转成 Markdown 表格
@@ -1125,6 +1425,11 @@ def import_to_node(parent_id):
         content = file.read().decode('latin-1')
     title = filename.rsplit('.', 1)[0]
 
+    # Markdown 导入时把外部图片抓到本地（其它源码文件按纯文本处理）
+    # Localise remote images for Markdown input only
+    if ext in ('.md', '.markdown'):
+        content = _localize_markdown_images(content)
+
     node = Node(
         title=title,
         parent_id=real_parent_id,
@@ -1158,10 +1463,10 @@ def import_word_to_node(parent_id):
 
     filename = (file.filename or 'unnamed').strip()
     ext = os.path.splitext(filename)[1].lower()
-    if ext != '.docx':
-        return jsonify({'error': '仅支持 .docx 格式'}), 400
+    if ext not in ('.docx', '.doc'):
+        return jsonify({'error': '仅支持 .doc/.docx 格式'}), 400
 
-    return _import_docx(file, real_parent_id)
+    return _import_word(file, real_parent_id, filename)
 
 
 @views_bp.route('/nodes/<int:parent_id>/import-excel', methods=['POST'])
@@ -1346,6 +1651,31 @@ def upload_image():
         return jsonify({'error': '保存图片失败'}), 500
 
     return jsonify({'url': f'/{url}', 'filename': fname}), 201
+
+
+@views_bp.route('/images/localize-external', methods=['POST'])
+@login_required
+# 启动「全库外链图片转本地」后台任务（仅登录用户；API Key 被只读守卫拦截）
+# Start the background job that localises every remote image in your articles
+def start_external_image_localization():
+    from ..services.image_jobs import start as start_job
+
+    started, status_code, snapshot = start_job(
+        current_user.id,
+        current_app._get_current_object(),
+        _save_image_bytes,
+    )
+    message = '外链图片转换任务已开始' if started else '已有转换任务在进行中'
+    return jsonify({'message': message, 'job': snapshot}), status_code
+
+
+@views_bp.route('/images/localize-external/status', methods=['GET'])
+@login_required
+# 查询后台任务进度 / Poll the background job progress
+def external_image_localization_status():
+    from ..services.image_jobs import get_status
+
+    return jsonify({'job': get_status(current_user.id)}), 200
 
 
 @views_bp.route('/users', methods=['GET'])

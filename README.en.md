@@ -89,8 +89,10 @@ It organizes documents as a tree, gives you Markdown editing with live preview, 
 - Preview adapts to width: table cells wrap and images scale to the container, with no horizontal overflow
 
 ### File import
-- Import .docx (Word), .xlsx (Excel), .txt, .md and common source files
-- Word import: heading styles become Markdown headings, and images **stay in their original position** in the document
+- Import .doc / .docx (Word), .xlsx (Excel), .txt, .md and common source files
+- Word import: heading styles become Markdown headings, and images **stay in their original position** in the document; embedded and linked images are saved locally, and Word hyperlinks become Markdown links
+- Word spacing: paragraphs, images and link blocks are separated by a blank line (`\n\n`), so no manual replacement is needed
+- Legacy `.doc` (Word 97-2003 binary) is converted to `.docx` by LibreOffice headless first, preserving images and links; LibreOffice must be installed (macOS: `brew install --cask libreoffice`). Without it, `.doc` returns a clear error while `.docx` keeps working
 - Excel import: converted to Markdown tables, one per sheet
 - Batch import: pick several files at once, upload them one by one, and get a summary
 - Imported nodes go through the same semantic indexing queue as hand-written or edited ones
@@ -386,6 +388,7 @@ All endpoints are JSON APIs under `/api`. Error and status messages switch betwe
 | PUT | `/nodes/:id` | Update title or content. Articles accept `is_locked` (bool) and `lock_password`; only `is_locked: false` actually removes protection. Content or title changes trigger an async vector rebuild |
 | DELETE | `/nodes/:id` | Delete a node and its descendants, and clean up their vectors |
 | PUT | `/nodes/:id/move` | Move a node under a new parent (supports drag and drop, loop-safe) |
+| POST | `/nodes/batch-move` | Move several nodes under the same parent (used by multi-select tree drag; normalises ancestors, prevents cycles, checks duplicate titles) |
 | PUT | `/nodes/:id/rename` | Rename a node (triggers an async vector rebuild) |
 | POST | `/nodes/:id/unlock` | Verify the lock password; on success returns plaintext `content` **for this response only** (the next GET is locked again); 401 on a wrong password |
 | GET | `/nodes/search?q=&type=` | Title keyword search (optional type filter) |
@@ -396,9 +399,9 @@ All endpoints are JSON APIs under `/api`. Error and status messages switch betwe
 | POST | `/nodes/batch-authorize` | Batch grant/revoke (`recursive` includes descendants) |
 | POST | `/nodes/:id/transfer` | Transfer ownership (`recursive` re-encrypts descendants too) |
 | POST | `/nodes/import/batch` | Import nodes from JSON |
-| POST | `/nodes/import/file` | Generic file import (.txt/.md/.docx/.xlsx, multipart) |
+| POST | `/nodes/import/file` | Generic file import (.txt/.md/.doc/.docx/.xlsx, multipart) |
 | POST | `/nodes/:parent_id/import` | Import Markdown/plain text under a given parent |
-| POST | `/nodes/:parent_id/import-word` | Import Word under a given parent (images keep their position) |
+| POST | `/nodes/:parent_id/import-word` | Import Word (.doc/.docx) under a given parent (images keep their position; .doc requires LibreOffice) |
 | POST | `/nodes/:parent_id/import-excel` | Import Excel under a given parent (one table per sheet) |
 | POST | `/images/upload` | Upload an image into the local library and return its URL |
 | GET | `/users` | List active users available for sharing (excluding yourself) |
@@ -465,6 +468,7 @@ It also scans JS template literals: if `I18n.t()` appears in the **literal-text*
 - Replace the default `SECRET_KEY`. It does not encrypt content (that is RSA), but it signs sessions.
 - An admin cannot delete their own account; another admin has to deactivate it.
 - Images inside imported Word documents are extracted into `imgs/` and served through `/images/`, keeping their original position in the document.
+- Word import separates paragraphs, images and link blocks with a blank line and converts Word hyperlinks to `[text](URL)`. Legacy `.doc` is converted to `.docx` by LibreOffice headless (image/link fidelity); without LibreOffice, `.doc` returns a clear error.
 - Each Excel sheet becomes its own Markdown table under a `## Sheet name` heading.
 - Deleting a node **moves its direct children up** to the deleted node's parent instead of cascading the delete.
 - For a shared node, the recipient's tree still shows the full ancestor chain (ancestors are visible even without direct permission).

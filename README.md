@@ -89,8 +89,12 @@
 - 预览区自适应：表格单元格会自动换行，图片按容器宽度等比缩放，都不会出现横向滚动条
 
 ### 文件导入
-- 支持导入 .docx（Word）、.xlsx（Excel）、.txt、.md 及常见源代码文件
-- Word 导入：标题样式自动转 Markdown 标题，图片**保留在文档原始位置**（不再全部追加到末尾）
+- 支持导入 .doc / .docx（Word）、.xlsx（Excel）、.txt、.md 及常见源代码文件
+- Word 导入：标题样式自动转 Markdown 标题，图片**保留在文档原始位置**（不再全部追加到末尾）；内嵌图片与「链接到文件」的外链图片都会落盘到本地；Word 超链接会转成 Markdown 链接
+- Word 空行规范：段落、图片、链接块之间统一空一行（Markdown 的 `\n\n`），不再需要手工替换
+- `.doc`（Word 97-2003 二进制）会先由 LibreOffice headless 转成 `.docx` 再解析，以保留图片和链接；服务器需安装 LibreOffice（macOS 可用 Homebrew：`brew install --cask libreoffice`）。未安装时 `.doc` 导入会返回明确错误，`.docx` 不受影响
+- Markdown 导入：正文里的外链图片（`![](https://…)`、`<img src="https://…">`、引用式图片）会自动下载到本地 `imgs/` 目录并改写为 `images/…`，下载失败的保留原始外链，不阻断导入
+- 历史文章：顶栏「修复图片」按钮可一键扫描全库文章，把仍然存在的外链图片全部本地化（后台任务 + 进度显示，可重复执行且幂等）
 - Excel 导入：自动转为 Markdown 表格，多 Sheet 分别渲染
 - 批量导入：一次性选择多个文件，逐个上传并汇总结果
 - 导入的节点会与手工新建/编辑的一样，自动进入语义索引队列
@@ -411,6 +415,7 @@ curl -H "X-API-Key: owk_xxx" "http://127.0.0.1:5100/api/nodes/semantic-search?q=
 | PUT | `/nodes/:id` | 更新节点（标题或内容）。article 支持 `is_locked`（bool）与 `lock_password`；`is_locked: false` 才会真正关闭密码保护。内容或标题变化会触发异步重建向量 |
 | DELETE | `/nodes/:id` | 删除节点及其子节点，并清理对应的向量索引 |
 | PUT | `/nodes/:id/move` | 移动节点到新父节点（支持拖拽，防循环引用） |
+| POST | `/nodes/batch-move` | 批量移动多个节点到同一父节点（左侧树多选拖拽使用；自动去重祖先/后代、防循环、预检同名） |
 | PUT | `/nodes/:id/rename` | 重命名节点标题（会触发异步重建向量） |
 | POST | `/nodes/:id/unlock` | 校验锁定密码；正确则**本次响应**返回明文 `content`（下次 GET 仍会被锁定），错误返回 401 |
 | GET | `/nodes/search?q=&type=` | 标题关键词搜索（可选类型过滤） |
@@ -421,11 +426,13 @@ curl -H "X-API-Key: owk_xxx" "http://127.0.0.1:5100/api/nodes/semantic-search?q=
 | POST | `/nodes/batch-authorize` | 批量授权/撤销（支持 `recursive` 递归子节点） |
 | POST | `/nodes/:id/transfer` | 转让节点所有权（支持 `recursive` 递归转让 + 重加密） |
 | POST | `/nodes/import/batch` | 批量导入 JSON 格式节点数据 |
-| POST | `/nodes/import/file` | 通用文件导入（.txt/.md/.docx/.xlsx 等，multipart） |
+| POST | `/nodes/import/file` | 通用文件导入（.txt/.md/.doc/.docx/.xlsx 等，multipart） |
 | POST | `/nodes/:parent_id/import` | 导入 Markdown/纯文本到指定父节点下 |
-| POST | `/nodes/:parent_id/import-word` | 导入 Word 到指定父节点下（图片保留原始位置） |
+| POST | `/nodes/:parent_id/import-word` | 导入 Word（.doc/.docx）到指定父节点下（图片保留原始位置；.doc 需 LibreOffice） |
 | POST | `/nodes/:parent_id/import-excel` | 导入 Excel 到指定父节点下（多 Sheet 渲染为多个表格） |
 | POST | `/images/upload` | 上传图片到本地图片库，返回访问 URL |
+| POST | `/images/localize-external` | 启动全库外链图片本地化后台任务（仅 Session 登录；已有任务时返回 409） |
+| GET | `/images/localize-external/status` | 查询外链图片本地化任务进度（`processed/total`、`images_saved`、`updated_ids` 等） |
 | GET | `/users` | 列出可分享的活跃用户（排除自己） |
 
 ### 管理 `/api/admin`
@@ -490,6 +497,11 @@ python scripts/check_i18n.py
 - `SECRET_KEY` 建议换掉默认值。虽然它不直接用于内容加密（内容加密走 RSA），但它影响 session 签名。
 - 管理员不能删自己的账号，只能让别的管理员来停用。
 - Word 文档中的图片在导入时会被提取保存到 `imgs/` 目录，通过 `/images/` 路由访问，并保留在文档中的原始段落位置。
+- Word 导入生成的 Markdown 会在段落、图片、链接块之间统一留一行空行；Word 超链接会写成 `[文本](URL)`。`.doc` 依赖 LibreOffice headless 先转 `.docx`（图片/链接保真），未安装 LibreOffice 时 `.doc` 会返回明确错误。
+- Markdown / Word 里的外链图片在导入时会尝试下载到本地：单张上限 20MB、单篇默认 120 秒预算，并发 6 路；只接受 http/https，解析到内网/回环地址的 URL 会被拒绝（SSRF 防护）。下载失败只会保留原外链，不影响导入。
+- 下载下来的 SVG 在 `/images/` 响应中额外带 CSP 沙箱与 `nosniff`，直接访问文件也不会执行其中的脚本。
+- 顶栏「修复图片」会遍历当前用户拥有、未锁定且文章类型为 article 的节点，解密 → 改写 → 重新加密，内容有变化才写回并重建向量；因此重复执行是幂等的。任务运行期间不要同时编辑文章。
+- 左侧树拖拽时，折叠节点需要悬停满 3 秒才会自动展开，快速划过不会改变树的展开状态。
 - Excel 导入时，每个 Sheet 会渲染为一个独立的 Markdown 表格，以 `## Sheet名称` 作为二级标题。
 - 删除节点时，其直接子节点会**上移**到被删节点的父节点下，而不是级联删除。
 - 被分享的节点在分享对象的树中也能看到完整的父级链（祖先节点即使没有直接权限也会显示）。

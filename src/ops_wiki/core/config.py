@@ -15,7 +15,7 @@ _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '.
 
 # 个人数据资产根目录（不进 git，避免私人数据上传到第三方代码仓库）
 # Personal asset root (outside git, so private data is never pushed to a remote)
-_ASSET_ROOT = "/Users/paohe/Documents/workspaces/digitman/bak-lite/"
+_ASSET_ROOT = "/Users/paohe/Documents/workspaces/digitman/knowledge/bak-lite/"
 # 数据库目录与文件完整路径（语义检索脚本与 Web 共用同一份）
 # Database directory and full file path, shared by the web app and the scripts
 _DB_DIR = os.path.join(_ASSET_ROOT, 'db', 'ops-wiki')

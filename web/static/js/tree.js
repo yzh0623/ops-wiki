@@ -11,17 +11,23 @@ const Tree = (() => {
   let currentUserId = null;
   let contextNodeId = null; // Node ID that was right-clicked
   let pendingSelectId = null; // ID to select after tree reload
+  let pendingMultiSelect = null; // { ids, parentId } to restore after a batch move
   let wasDragging = false;    // Prevent click after drag
 
   // ─── Drag-and-Drop State ───
-  let dragState = null;       // { nodeId, ghostEl, offsetX, offsetY, sourceEl, dropTargetId }
+  let dragState = null;       // { nodeIds, nodeIdSet, ghostEl, offsetX, offsetY, sourceEls, dropTargetId }
   let dragTimer = null;
   let dragStartX = 0;
   let dragStartY = 0;
   let dragCurrentX = 0;      // 实时追踪鼠标位置（长按等待期间也会更新） / track the pointer live, including during the long-press wait
   let dragCurrentY = 0;
+  let dragExpandTimer = null;     // 悬停展开计时器 / hover-to-expand timer
+  let dragExpandTargetId = null;  // 正在计时的折叠节点 / collapsed node being waited on
 
   const LONG_PRESS_MS = 200;  // 长按触发延迟（ms） / long-press threshold in ms
+  // 拖拽悬停在折叠节点上满 3 秒才展开：快速划过不改变树的展开状态
+  // A collapsed node expands only after 3s of hovering while dragging
+  const DRAG_EXPAND_DELAY_MS = 3000;
 
   const TREE_CONTAINER = document.getElementById('tree-container');
   const SEARCH_INPUT = document.getElementById('search-tree');
@@ -99,6 +105,23 @@ const Tree = (() => {
     // matching results are shown expanded (accordion constraint lifted).
     if (!searchKeyword && expandedChildIds[null] === undefined && data.length > 0) {
       expandedChildIds[null] = data[0].id;
+    }
+
+    // 批量移动后恢复多选状态，并展开目标父节点，保证移动后的节点可见
+    // Restore multi-selection after a batch move and expand the target parent
+    if (pendingMultiSelect) {
+      const pending = pendingMultiSelect;
+      pendingMultiSelect = null;
+      selectedIds = new Set(pending.ids.filter(id => allNodes.some(n => n.id === id)));
+      if (!searchKeyword && pending.parentId != null) {
+        const chain = getAncestorIds(pending.parentId);
+        if (chain.length) {
+          expandedChildIds[null] = chain[0];
+          for (let i = 0; i < chain.length - 1; i++) {
+            expandedChildIds[chain[i]] = chain[i + 1];
+          }
+        }
+      }
     }
 
     TREE_CONTAINER.innerHTML = renderNodes(data, 0, null);
@@ -213,27 +236,64 @@ const Tree = (() => {
     return subtree.includes(checkId);
   }
 
-  // 启动拖拽
-  // Start dragging
-  function startDrag(nodeId, sourceEl, mouseX, mouseY) {
-    const node = allNodes.find(n => n.id === nodeId);
-    if (!node || node.owner_id !== currentUserId) return;
+  // 只保留选择集中的“根”：祖先也被选中时，后代随祖先一起移动
+  // Keep only the roots of the selection: descendants follow their selected ancestor
+  function topLevelNodeIds(ids) {
+    const selected = new Set(ids);
+    return ids.filter(id => {
+      let parentId = (allNodes.find(n => n.id === id) || {}).parent_id;
+      const seen = new Set();
+      while (parentId != null && !seen.has(parentId)) {
+        if (selected.has(parentId)) return false;
+        seen.add(parentId);
+        parentId = (allNodes.find(n => n.id === parentId) || {}).parent_id;
+      }
+      return true;
+    });
+  }
+
+  // 启动拖拽（支持单节点或多选整组）
+  // Start dragging (one node or the whole multi-selection)
+  function startDrag(nodeIds, sourceEl, mouseX, mouseY) {
+    const ids = topLevelNodeIds([...new Set(nodeIds)])
+      .filter(id => allNodes.some(n => n.id === id));
+    const nodes = ids.map(id => allNodes.find(n => n.id === id)).filter(Boolean);
+    if (nodes.length === 0) return;
+
+    // 共享节点不能移动：整组拖拽直接拒绝，避免只移动一部分
+    // Shared nodes cannot be moved; reject the whole group instead of a subset
+    if (nodes.some(n => n.owner_id !== currentUserId)) {
+      showToast(I18n.t('tree.dragOnlyOwn'), 'error');
+      return;
+    }
 
     // 创建 ghost 元素
     // Create the drag ghost element
     const rect = sourceEl.getBoundingClientRect();
     const ghost = document.createElement('div');
     ghost.className = 'tree-drag-ghost';
-    ghost.innerHTML = sourceEl.innerHTML;
-    ghost.style.width = rect.width + 'px';
+    if (ids.length > 1) {
+      ghost.innerHTML = `<span class="tree-drag-count">${ids.length}</span>`
+        + `<span class="tree-label">${escapeHtml(I18n.t('tree.dragMultiple', { count: ids.length }))}</span>`;
+    } else {
+      ghost.innerHTML = sourceEl.innerHTML;
+    }
+    ghost.style.width = Math.max(rect.width, 180) + 'px';
     ghost.style.left = rect.left + 'px';
     ghost.style.top = rect.top + 'px';
     document.body.appendChild(ghost);
 
-    // 标记原始元素为拖拽中
-    // Mark the source element as being dragged
-    const li = sourceEl.closest('.tree-item');
-    if (li) li.classList.add('dragging');
+    // 标记所有被拖拽的源行
+    // Mark every dragged source row
+    const sourceEls = [];
+    const idSet = new Set(ids);
+    TREE_CONTAINER.querySelectorAll('.tree-item-content').forEach(row => {
+      const id = parseInt(row.dataset.id);
+      if (!idSet.has(id)) return;
+      const li = row.closest('.tree-item');
+      if (li) li.classList.add('dragging');
+      sourceEls.push(row);
+    });
 
     // 创建全屏拖拽遮罩
     // Create the full-screen drag overlay
@@ -243,16 +303,21 @@ const Tree = (() => {
     document.body.appendChild(overlay);
 
     dragState = {
-      nodeId,
+      nodeIds: ids,
+      nodeIdSet: idSet,
       ghostEl: ghost,
       offsetX: mouseX - rect.left,
       offsetY: mouseY - rect.top,
-      sourceEl,
+      sourceEls,
       dropTargetId: null,
     };
 
     document.body.style.cursor = 'grabbing';
     document.body.style.userSelect = 'none';
+
+    // 新一次拖拽从干净的计时状态开始
+    // Every drag starts with a clean expand timer
+    clearAutoExpand();
 
     startDragAutoScroll();
   }
@@ -284,7 +349,7 @@ const Tree = (() => {
 
     // 查找最近的合法放置目标
     // Find the nearest valid drop target
-    const target = findDropTarget(mouseX, mouseY, dragState.nodeId);
+    const target = findDropTarget(mouseX, mouseY, dragState.nodeIds);
     const targetId = target ? target.id : null;
 
     // 目标没变就不碰 DOM：自动滚动时这里每帧都会被调用
@@ -296,38 +361,109 @@ const Tree = (() => {
     clearDropTargets();
     dragState.dropTargetId = targetId;
 
-    if (targetId === null) return;
+    if (targetId === null) {
+      // 指针离开所有节点：取消悬停展开计时
+      // Pointer left every node: cancel the pending expand
+      clearAutoExpand();
+      return;
+    }
 
     const targetEl = TREE_CONTAINER.querySelector(`.tree-item[data-id="${targetId}"] > .tree-item-content`);
     if (!targetEl) return;
     targetEl.classList.add('drop-target');
 
-    // 展开目标节点（如果有子节点且已折叠）
-    // Expand the target when it has collapsed children
-    const parentLi = targetEl.closest('.tree-item');
-    const childUl = parentLi ? parentLi.querySelector(':scope > .tree-children') : null;
-    if (childUl && !childUl.classList.contains('expanded')) {
-      childUl.classList.add('expanded');
-      const toggle = targetEl.querySelector('.tree-toggle');
-      if (toggle) toggle.classList.add('expanded');
+    // 悬停 3 秒后才展开折叠目标，快速划过不会展开
+    // Expand a collapsed target only after 3s of hovering
+    scheduleAutoExpand(target);
+  }
+
+  // 取消悬停展开计时
+  // Cancel the pending hover-to-expand timer
+  function clearAutoExpand() {
+    if (dragExpandTimer !== null) {
+      clearTimeout(dragExpandTimer);
+      dragExpandTimer = null;
+    }
+    dragExpandTargetId = null;
+  }
+
+  // 为当前放置目标安排一次「悬停 3 秒展开」
+  // Schedule a hover-to-expand for the current drop target
+  function scheduleAutoExpand(target) {
+    if (!target) {
+      clearAutoExpand();
+      return;
+    }
+
+    const targetEl = TREE_CONTAINER.querySelector(`.tree-item[data-id="${target.id}"] > .tree-item-content`);
+    if (!targetEl) {
+      clearAutoExpand();
+      return;
+    }
+
+    const li = targetEl.closest('.tree-item');
+    const childUl = li ? li.querySelector(':scope > .tree-children') : null;
+    // 叶子节点或已经展开的目标不需要计时
+    // Leaf nodes and already-expanded targets need no timer
+    if (!childUl || childUl.classList.contains('expanded')) {
+      clearAutoExpand();
+      return;
+    }
+
+    // 仍是同一个目标：保留正在走的计时，避免自动滚动每帧把它重置
+    // Same target: keep the running timer so auto-scroll cannot reset it
+    if (dragExpandTargetId === target.id && dragExpandTimer !== null) return;
+
+    clearAutoExpand();
+    dragExpandTargetId = target.id;
+    dragExpandTimer = setTimeout(() => {
+      dragExpandTimer = null;
+      // 计时结束时指针必须仍停在同一个节点上
+      // The pointer must still be on the same node when the timer fires
+      if (!dragState || dragState.dropTargetId !== target.id) return;
+      expandTargetNode(targetEl);
+    }, DRAG_EXPAND_DELAY_MS);
+  }
+
+  // 执行悬停展开，并同步手风琴状态（拖拽结束重载树后仍保持展开）
+  // Expand the node and mirror the accordion state so it survives the tree reload
+  function expandTargetNode(targetEl) {
+    const li = targetEl.closest('.tree-item');
+    const childUl = li ? li.querySelector(':scope > .tree-children') : null;
+    if (!childUl || childUl.classList.contains('expanded')) return;
+
+    childUl.classList.add('expanded');
+    const toggle = targetEl.querySelector('.tree-toggle');
+    if (toggle) toggle.classList.add('expanded');
+
+    if (!searchKeyword && li.parentElement) {
+      const parentLi = li.parentElement.closest('.tree-item');
+      const parentKey = parentLi ? parseInt(parentLi.dataset.id) : null;
+      expandedChildIds[parentKey] = parseInt(li.dataset.id);
     }
   }
 
   // 查找鼠标位置最近的合法放置目标
   // Find the valid drop target closest to the pointer
-  function findDropTarget(mouseX, mouseY, draggedId) {
+  function findDropTarget(mouseX, mouseY, draggedIds) {
+    const draggedSet = new Set(draggedIds);
     const items = TREE_CONTAINER.querySelectorAll('.tree-item-content');
     let closest = null;
     let closestDist = Infinity;
 
     for (const item of items) {
       const id = parseInt(item.dataset.id);
-      if (id === draggedId) continue;
-      // 不允许拖入自己的子树
-      // dropping into your own subtree is not allowed
-      if (isDescendantOf(draggedId, id)) continue;
+      if (draggedSet.has(id)) continue;
+      // 不允许拖入任一被拖节点的子树
+      // dropping into any dragged node's subtree is not allowed
+      if (draggedIds.some(draggedId => isDescendantOf(draggedId, id))) continue;
+      // 折叠子树里的节点还在 DOM 里但没有实际尺寸，绝不能成为放置目标
+      // Nodes inside collapsed subtrees stay in the DOM but have no size;
+      // they must never become drop targets
+      if (!item.getClientRects().length) continue;
 
       const rect = item.getBoundingClientRect();
+      if (rect.height === 0) continue;
       const cy = rect.top + rect.height / 2;
       const dist = Math.abs(mouseY - cy);
 
@@ -412,17 +548,20 @@ const Tree = (() => {
     if (!dragState) return;
 
     stopDragAutoScroll();
+    clearAutoExpand();
 
-    const { nodeId, ghostEl, dropTargetId, sourceEl } = dragState;
+    const { nodeIds, ghostEl, dropTargetId, sourceEls } = dragState;
 
     // 清理 ghost
     // Clean up the ghost
     if (ghostEl && ghostEl.parentNode) ghostEl.remove();
 
     // 清理原始元素样式
-    // Restore the source element's styles
-    const li = sourceEl.closest('.tree-item');
-    if (li) li.classList.remove('dragging');
+    // Restore the source elements' styles
+    sourceEls.forEach(sourceEl => {
+      const li = sourceEl.closest('.tree-item');
+      if (li) li.classList.remove('dragging');
+    });
 
     // 清理放置目标高亮
     // Clear the drop-target highlight
@@ -439,29 +578,36 @@ const Tree = (() => {
     // 如果有合法的放置目标，执行移动
     // Perform the move when a valid drop target exists
     if (dropTargetId !== null) {
-      moveNodeToParent(nodeId, dropTargetId);
+      moveNodesToParent(nodeIds, dropTargetId);
     }
 
     dragState = null;
   }
 
-  // 调用后端 API 移动节点
-  // Ask the backend to move the node
-  async function moveNodeToParent(nodeId, newParentId) {
+  // 调用后端批量移动接口（单节点也走同一接口）
+  // Ask the backend to move the nodes (single-node drags use the same endpoint)
+  async function moveNodesToParent(nodeIds, newParentId) {
     try {
-      const res = await fetch(`/api/nodes/${nodeId}/move`, {
-        method: 'PUT',
+      const res = await fetch('/api/nodes/batch-move', {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ parent_id: newParentId }),
+        body: JSON.stringify({ node_ids: nodeIds, parent_id: newParentId }),
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const data = await res.json();
         showToast(data.error || I18n.t('tree.moveFailed'), 'error');
         return;
       }
-      pendingSelectId = nodeId;
+
+      // 拖拽后保留多选状态；目标父节点链在 renderTree 里展开
+      // Keep the multi-selection after the move; renderTree expands the target chain
+      pendingMultiSelect = {
+        ids: nodeIds,
+        parentId: newParentId,
+      };
       await loadTree();
-      showToast(I18n.t('tree.moved'), 'success');
+      const key = nodeIds.length > 1 ? 'tree.movedMany' : 'tree.moved';
+      showToast(I18n.t(key, { count: nodeIds.length }), 'success');
     } catch (e) {
       showToast(I18n.t('tree.moveNodeFailed'), 'error');
     }
@@ -544,18 +690,17 @@ const Tree = (() => {
         dragCurrentX = e.clientX;
         dragCurrentY = e.clientY;
 
+        // 按在已选中的行上时，拖拽整组；否则只拖当前行
+        // Pressing a selected row drags the whole selection; otherwise one row
+        const pressedId = parseInt(el.dataset.id);
+        const dragIds = (selectedIds.has(pressedId) && selectedIds.size > 1)
+          ? [...selectedIds]
+          : [pressedId];
+
         dragTimer = setTimeout(() => {
-          const id = parseInt(el.dataset.id);
-          const node = allNodes.find(n => n.id === id);
-          // 只有自己的节点才能拖拽
-          // Only your own nodes can be dragged
-          if (!node || node.owner_id !== currentUserId) {
-            dragTimer = null;
-            return;
-          }
           // 使用实时追踪的鼠标位置，而非 mousedown 时的位置
           // use the live pointer position, not the one from mousedown
-          startDrag(id, el, dragCurrentX, dragCurrentY);
+          startDrag(dragIds, el, dragCurrentX, dragCurrentY);
           dragTimer = null;
         }, LONG_PRESS_MS);
       });
@@ -571,6 +716,13 @@ const Tree = (() => {
         e.preventDefault();
         e.stopPropagation();
         const id = parseInt(el.dataset.id);
+        // macOS 上 Ctrl+左键会触发 contextmenu 而不是 click；这里按多选处理
+        // On macOS Ctrl+left-click fires contextmenu instead of click; treat it
+        // as a multi-select toggle rather than opening the context menu
+        if (e.ctrlKey && !e.metaKey) {
+          selectNode(id, e);
+          return;
+        }
         rightClickedNodeId = id;
         showContextMenu(e, id);
       });
@@ -843,12 +995,13 @@ const Tree = (() => {
 
   // ─── Batch Import Helpers ───
 
-  // 批量上传多个文件，返回 { success, failed } 计数
-  // Upload files one by one, returning { success, failed } counts
+  // 批量上传多个文件，返回 { success, failed, firstError } 计数
+  // Upload files one by one, returning { success, failed, firstError } counts
   async function batchUploadFiles(files, apiUrl) {
     let success = 0;
     let failed = 0;
     let lastSuccessId = null;
+    let firstError = null;
 
     for (let i = 0; i < files.length; i++) {
       const formData = new FormData();
@@ -862,6 +1015,10 @@ const Tree = (() => {
           success++;
         } else {
           failed++;
+          try {
+            const data = await res.json();
+            if (!firstError && data.error) firstError = data.error;
+          } catch (_) {}
           console.warn(`导入文件 "${files[i].name}" 失败`);
         }
       } catch (e) {
@@ -870,7 +1027,7 @@ const Tree = (() => {
       }
     }
 
-    return { success, failed, lastSuccessId };
+    return { success, failed, lastSuccessId, firstError };
   }
 
   // 显示批量导入结果
@@ -879,7 +1036,10 @@ const Tree = (() => {
     if (result.success > 0 && result.failed === 0) {
       showToast(I18n.t('tree.importSuccess', { count: result.success, label: typeLabel }), 'success');
     } else if (result.success > 0 && result.failed > 0) {
-      showToast(I18n.t('tree.importPartial', { success: result.success, failed: result.failed }), 'error');
+      const summary = I18n.t('tree.importPartial', { success: result.success, failed: result.failed });
+      showToast(result.firstError ? `${summary}: ${result.firstError}` : summary, 'error');
+    } else if (result.firstError) {
+      showToast(result.firstError, 'error');
     } else {
       showToast(I18n.t('tree.importFailed', { label: typeLabel }), 'error');
     }
@@ -905,7 +1065,7 @@ const Tree = (() => {
   function importWord(parentId) {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.docx';
+    input.accept = '.docx,.doc';
     input.multiple = true;
     input.onchange = async () => {
       const files = [...input.files];
