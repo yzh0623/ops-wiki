@@ -27,15 +27,20 @@ from ..services.crypto import encrypt_content, decrypt_content
 from ..services.email_utils import send_notification
 from ..services import vector_store as vs
 from ..services.embedding import embed_query, embedding_available
-from ..services.remote_images import localize_markdown, localize_one
+from ..services.remote_images import localize_markdown, localize_one, _sniff_image_ext
+from ..services.security import SlidingWindowLimiter, client_ip
 
-import random
-import string
+import secrets
 import time
 
 logger = logging.getLogger(__name__)
 
 views_bp = Blueprint('views', __name__)
+
+# 文章解锁与语义检索的频率限制（单进程内存；worker 固定为 1）
+# Rate limits for article unlock and semantic search (in-process; single worker)
+_UNLOCK_LIMITER = SlidingWindowLimiter(10, 600)
+_SEMANTIC_LIMITER = SlidingWindowLimiter(30, 60)
 
 
 # 图片统一存储目录（来自配置，指向个人数据资产的 imgs 目录）
@@ -48,10 +53,10 @@ def get_images_dir() -> str:
     return images_dir
 
 
-# 生成统一命名的图片文件名：img_<毫秒时间戳>_<4位随机>.ext
-# Build a uniform image filename: img_<ms timestamp>_<4 random chars>.ext
+# 生成统一命名的图片文件名：img_<毫秒时间戳>_<12位随机>.ext
+# Build a uniform image filename: img_<ms timestamp>_<12 random chars>.ext
 def _gen_image_filename(ext: str) -> str:
-    rand = ''.join(random.choices(string.ascii_lowercase + string.digits, k=4))
+    rand = secrets.token_hex(6)
     ts = int(time.time() * 1000)
     ext = (ext or '').lower()
     if not ext.startswith('.'):
@@ -183,8 +188,14 @@ def create_node():
     parent_id = data.get('parent_id')
     type_ = data.get('type', 'document')
 
-    if parent_id is not None and not Node.query.get(parent_id):
-        return jsonify({'error': '父节点不存在'}), 404
+    if parent_id is not None:
+        parent = Node.query.get(parent_id)
+        if not parent:
+            return jsonify({'error': '父节点不存在'}), 404
+        # 只能在自己拥有的节点下创建，防止跨用户挂载/探测
+        # Only create under your own nodes, preventing cross-user attachment/probing
+        if parent.owner_id != current_user.id:
+            return jsonify({'error': '只能在自己的节点下创建'}), 403
 
     if not title:
         return jsonify({'error': '标题不能为空'}), 400
@@ -243,7 +254,9 @@ def create_node():
 # Check whether a user may access a node
 def _can_access(node: Node, user: User) -> bool:
     if node.owner_id is None:
-        return True
+        # 无主历史节点只允许管理员访问，避免任意登录用户按 ID 读取
+        # Legacy unowned nodes are admin-only so arbitrary users cannot read by id
+        return bool(user.is_admin)
     if node.owner_id == user.id:
         return True
     perm = NodePerm.query.filter_by(
@@ -360,11 +373,23 @@ def unlock_node(node_id):
     if not _can_access(node, current_user):
         return jsonify({'error': '无权访问此节点'}), 404
 
+    unlock_key = f'unlock:{current_user.id}:{client_ip()}'
+    retry_after = _UNLOCK_LIMITER.retry_after(unlock_key)
+    if retry_after:
+        resp = jsonify({'error': '尝试过于频繁，请稍后再试'})
+        resp.headers['Retry-After'] = str(retry_after)
+        return resp, 429
+
     data = request.get_json(force=True)
     password = data.get('password', '')
 
     if not node.lock_password_hash or not check_password_hash(node.lock_password_hash, password):
+        _UNLOCK_LIMITER.hit(unlock_key)
         return jsonify({'error': '密码错误'}), 401
+
+    # 校验通过：清掉该用户的失败计数
+    # Password accepted: clear this user's failure counter
+    _UNLOCK_LIMITER.reset(unlock_key)
 
     # 校验通过：解密返回内容；本次响应有效，下次 GET 仍会被锁定
     # Password accepted: decrypt for this response only; the next GET is locked again
@@ -541,6 +566,16 @@ def delete_node(node_id):
     # Collect every descendant node id
     subtree_ids = _get_subtree_ids(node.id)
 
+    # 子树里若有别人的节点，拒绝删除，避免跨用户连带删除
+    # Refuse the delete when the subtree contains nodes owned by someone else
+    if subtree_ids:
+        foreign = Node.query.filter(
+            Node.id.in_(subtree_ids),
+            db.or_(Node.owner_id != current_user.id, Node.owner_id.is_(None)),
+        ).first()
+        if foreign is not None:
+            return jsonify({'error': '存在不属于你的子节点，无法删除'}), 403
+
     # 删除节点及其所有子节点的权限记录
     # Delete permission rows for the node and its descendants
     all_ids = [node.id] + subtree_ids
@@ -581,6 +616,18 @@ def move_node(node_id):
 
     data = request.get_json(force=True)
     new_parent_id = data.get('parent_id')
+    if new_parent_id is not None:
+        try:
+            new_parent_id = int(new_parent_id)
+        except (TypeError, ValueError):
+            return jsonify({'error': '目标节点不存在'}), 404
+        parent = Node.query.get(new_parent_id)
+        if not parent:
+            return jsonify({'error': '目标节点不存在'}), 404
+        # 与创建/批量移动一致：目标父节点必须属于当前用户
+        # Same as create/batch-move: the target parent must belong to the caller
+        if parent.owner_id != current_user.id:
+            return jsonify({'error': '只能移动到自己的节点下'}), 403
 
     # 检查是否形成循环引用
     # Reject moves that would create a cycle
@@ -626,8 +673,8 @@ def batch_move_nodes():
         parent = Node.query.get(parent_id)
         if not parent:
             return jsonify({'error': '目标节点不存在'}), 404
-        if not _can_access(parent, current_user):
-            return jsonify({'error': '无权访问此节点'}), 403
+        if parent.owner_id != current_user.id:
+            return jsonify({'error': '只能移动到自己的节点下'}), 403
 
     nodes = Node.query.filter(Node.id.in_(node_ids)).all()
     node_by_id = {n.id: n for n in nodes}
@@ -760,6 +807,10 @@ def search_nodes():
         query = query.filter(Node.api_hidden == False, Node.is_locked == False)  # noqa: E712
 
     nodes = query.order_by(Node.sort_order, Node.created_at).all()
+    # API Key 还必须排除“祖先开启文档保护”的子节点；仅看自身 api_hidden 不够
+    # API keys must also exclude children of protected ancestors, not just self flags
+    if api_key.is_api_request():
+        nodes = [n for n in nodes if not _in_api_hidden_subtree(n)]
     return jsonify({'nodes': [_node_dict(n) for n in nodes]}), 200
 
 
@@ -771,6 +822,12 @@ def semantic_search_nodes():
     q = (request.args.get('q') or '').strip()
     if not q:
         return jsonify({'results': []}), 200
+
+    allowed, retry_after = _SEMANTIC_LIMITER.allow(f'semantic:{current_user.id}')
+    if not allowed:
+        resp = jsonify({'error': '尝试过于频繁，请稍后再试'})
+        resp.headers['Retry-After'] = str(retry_after)
+        return resp, 429
 
     try:
         limit = int(request.args.get('limit', 10))
@@ -805,6 +862,13 @@ def semantic_search_nodes():
     nodes = {}
     if node_ids:
         nodes = {n.id: n for n in Node.query.filter(Node.id.in_(node_ids)).all()}
+    # API Key 的语义检索同样按祖先链排除受保护子树
+    # Semantic-search API keys must also exclude protected ancestor subtrees
+    if api_key.is_api_request():
+        nodes = {
+            nid: node for nid, node in nodes.items()
+            if not _in_api_hidden_subtree(node)
+        }
 
     results = []
     for hit in hits:
@@ -927,6 +991,29 @@ def batch_import():
     nodes_data = data.get('nodes', [])
     if not nodes_data:
         return jsonify({'error': '没有可导入的数据'}), 400
+    if len(nodes_data) > 500:
+        return jsonify({'error': '一次最多导入 500 个节点'}), 400
+
+    # 先统一校验所有 parent_id：必须存在且属于当前用户
+    # Validate every parent_id first: it must exist and belong to the caller
+    parent_ids = set()
+    for item in nodes_data:
+        raw_parent_id = item.get('parent_id')
+        if not raw_parent_id:
+            continue
+        try:
+            parent_ids.add(int(raw_parent_id))
+        except (TypeError, ValueError):
+            return jsonify({'error': '父节点不存在'}), 404
+    if parent_ids:
+        parents = {
+            p.id: p for p in Node.query.filter(Node.id.in_(parent_ids)).all()
+        }
+        if len(parents) != len(parent_ids):
+            return jsonify({'error': '父节点不存在'}), 404
+        for parent in parents.values():
+            if parent.owner_id != current_user.id:
+                return jsonify({'error': '只能导入到自己的节点下'}), 403
 
     created = 0
     created_nodes = []
@@ -938,6 +1025,8 @@ def batch_import():
 
         if not title:
             continue
+        if parent_id:
+            parent_id = int(parent_id)
 
         node = Node(
             title=title,
@@ -1639,10 +1728,22 @@ def upload_image():
     if ext not in allowed:
         return jsonify({'error': f'不支持的图片格式: {ext}'}), 400
 
+    max_bytes = 20 * 1024 * 1024
+    if file.content_length and file.content_length > max_bytes:
+        return jsonify({'error': '图片超过 20MB'}), 400
+
     try:
         img_bytes = file.read()
     except Exception:
         return jsonify({'error': '读取图片失败'}), 400
+    if len(img_bytes) > max_bytes:
+        return jsonify({'error': '图片超过 20MB'}), 400
+
+    # 按魔数识别真实格式，拒绝把 HTML/脚本改名成 .png 上传
+    # Sniff the real format and reject HTML/scripts renamed to .png
+    ext = _sniff_image_ext(img_bytes)
+    if not ext:
+        return jsonify({'error': '图片内容无效'}), 400
 
     try:
         fname, url = _save_image_bytes(img_bytes, ext)
@@ -1684,7 +1785,7 @@ def external_image_localization_status():
 # List users available for sharing, excluding yourself
 def list_users():
     users = User.query.filter(
-        User.is_active == True, User.id != current_user.id
+        User.is_active.is_(True), User.id != current_user.id
     ).order_by(User.nickname).all()
     return jsonify({
         'users': [{

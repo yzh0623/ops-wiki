@@ -4,11 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Ops Wiki</title>
-  <!-- Google Fonts (async load to avoid blocking render) -->
+  <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
-  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"></noscript>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
   <!-- Custom CSS -->
   <link rel="stylesheet" href="/static/css/style.css">
   <!-- KaTeX（LaTeX 公式渲染）样式 / KaTeX styles for LaTeX rendering -->
@@ -182,9 +181,14 @@
         <div class="form-field">
           <input type="password" id="login-password" data-i18n-placeholder="auth.password" placeholder="Password" required />
         </div>
+        <div class="form-field" id="login-totp-field" style="display:none">
+          <input type="text" id="login-totp" inputmode="numeric" autocomplete="one-time-code"
+                 maxlength="6" pattern="[0-9]*" data-i18n-placeholder="auth.totp"
+                 placeholder="6-digit code" />
+        </div>
         <button type="submit" class="btn btn-primary btn-full" data-i18n="auth.login">Log in</button>
         <p class="auth-error" id="login-error"></p>
-        <p class="auth-switch"><span data-i18n="auth.noAccount">No account?</span> <a href="#" id="show-register" data-i18n="auth.signUp">Sign up</a></p>
+        <p class="auth-switch" id="register-switch"><span data-i18n="auth.noAccount">No account?</span> <a href="#" id="show-register" data-i18n="auth.signUp">Sign up</a></p>
       </form>
     </div>
     <div class="modal" id="register-modal" style="display:none">
@@ -287,7 +291,7 @@
     <div class="modal modal-wide">
       <div class="modal-header">
         <h3 class="batch-dialog-title" data-i18n="admin.grant">Bulk grant</h3>
-        <button class="btn-close" onclick="document.getElementById('batch-dialog').style.display='none'">&times;</button>
+        <button class="btn-close" data-close="batch-dialog">&times;</button>
       </div>
       <div id="batch-user-list" class="user-checklist"></div>
       <label class="recursive-label" id="batch-recursive-label">
@@ -302,7 +306,7 @@
     <div class="modal">
       <div class="modal-header">
         <h3 data-i18n="admin.transferTitle">Transfer ownership</h3>
-        <button class="btn-close" onclick="document.getElementById('transfer-dialog').style.display='none'">&times;</button>
+        <button class="btn-close" data-close="transfer-dialog">&times;</button>
       </div>
       <p class="dialog-hint" data-i18n="admin.transferHint">Ownership of this article will be transferred to the target user.</p>
       <select id="transfer-user-select" class="dialog-select"></select>
@@ -318,7 +322,7 @@
     <div class="modal">
       <div class="modal-header">
         <h3 data-i18n="tree.renameDialogTitle">Rename node</h3>
-        <button class="btn-close" onclick="document.getElementById('rename-dialog').style.display='none'">&times;</button>
+        <button class="btn-close" data-close="rename-dialog">&times;</button>
       </div>
       <div class="form-field">
         <input type="text" id="rename-input" data-i18n-placeholder="tree.renamePlaceholder" placeholder="Enter new title" />
@@ -332,7 +336,7 @@
     <div class="modal">
       <div class="modal-header">
         <h3 id="lock-dialog-title" data-i18n="editor.lockSetTitle">Set password lock</h3>
-        <button class="btn-close" onclick="document.getElementById('lock-dialog').style.display='none'">&times;</button>
+        <button class="btn-close" data-close="lock-dialog">&times;</button>
       </div>
 
       <!-- 未锁定：启用锁定 / Not locked: enable the lock -->

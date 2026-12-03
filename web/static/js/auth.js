@@ -1,9 +1,39 @@
 const Auth = (() => {
   let currentUser = null;
+  let registrationEnabled = false;
+  let totpRequired = true;
+
+  async function loadConfig() {
+    try {
+      const res = await fetch('/api/auth/config');
+      if (!res.ok) throw new Error('config failed');
+      const data = await res.json();
+      registrationEnabled = !!data.registration_enabled;
+      totpRequired = !!data.totp_required;
+    } catch (_) {
+      // 配置读取失败时保守处理：显示 TOTP，隐藏注册入口
+      // Fail safe: show TOTP and hide registration
+      registrationEnabled = false;
+      totpRequired = true;
+    }
+    applyConfig();
+  }
+
+  function applyConfig() {
+    const totpField = document.getElementById('login-totp-field');
+    if (totpField) totpField.style.display = totpRequired ? '' : 'none';
+    const registerSwitch = document.getElementById('register-switch');
+    if (registerSwitch) registerSwitch.style.display = registrationEnabled ? '' : 'none';
+    if (!registrationEnabled) {
+      const registerModal = document.getElementById('register-modal');
+      if (registerModal) registerModal.style.display = 'none';
+    }
+  }
 
   function init() {
     document.getElementById('show-register').addEventListener('click', (e) => {
       e.preventDefault();
+      if (!registrationEnabled) return;
       document.getElementById('login-modal').style.display = 'none';
       document.getElementById('register-modal').style.display = 'block';
       document.getElementById('login-error').textContent = '';
@@ -20,6 +50,7 @@ const Auth = (() => {
       e.preventDefault();
       const email = document.getElementById('login-email').value;
       const password = document.getElementById('login-password').value;
+      const totp = document.getElementById('login-totp').value.trim();
       const errorEl = document.getElementById('login-error');
       errorEl.textContent = '';
 
@@ -27,11 +58,13 @@ const Auth = (() => {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ email, password, totp }),
         });
         const data = await res.json();
         if (res.ok) {
           currentUser = data;
+          document.getElementById('login-password').value = '';
+          document.getElementById('login-totp').value = '';
           document.getElementById('auth-overlay').style.display = 'none';
           updateUI();
           if (typeof Tree !== 'undefined' && Tree.setCurrentUserId) Tree.setCurrentUserId(data.id);
@@ -88,6 +121,7 @@ const Auth = (() => {
       document.getElementById('login-error').textContent = '';
       document.getElementById('login-email').value = '';
       document.getElementById('login-password').value = '';
+      document.getElementById('login-totp').value = '';
       updateUI();
       // Clear UI state on logout
       document.getElementById('tree-container').innerHTML = '<div class="tree-placeholder" data-i18n="sidebar.empty"></div>';
@@ -154,10 +188,11 @@ const Auth = (() => {
     });
   });
 
-  return { init, checkSession, getUser, updateUI };
+  return { init, checkSession, loadConfig, getUser, updateUI };
 })();
 
 document.addEventListener('DOMContentLoaded', () => {
   Auth.init();
+  Auth.loadConfig();
   Auth.checkSession();
 });

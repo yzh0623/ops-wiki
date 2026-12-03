@@ -8,10 +8,37 @@ Data assets (database, images) live in the user's personal directory and are
 never committed to the repository.
 '''
 import os
+from datetime import timedelta
 
 # 项目根目录（本文件位于 src/ops_wiki/core/，向上三级即项目根）
-# Project root (this file sits in src/ops_wiki/core/, so go up three levels)
+# Project root (this file sits at src/ops_wiki/core/, so go up three levels)
 _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+
+
+# 读取项目 .env（不依赖 python-dotenv；可用 OPS_WIKI_ENV_FILE 指向测试配置）
+# Load the project .env without python-dotenv; OPS_WIKI_ENV_FILE can point at a test file
+def _load_env_file(path):
+    if not path or not os.path.isfile(path):
+        return
+    with open(path, 'r', encoding='utf-8') as handle:
+        for raw in handle:
+            line = raw.strip()
+            if not line or line.startswith('#'):
+                continue
+            if line.startswith('export '):
+                line = line[7:].strip()
+            if '=' not in line:
+                continue
+            key, value = line.split('=', 1)
+            key = key.strip()
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+                value = value[1:-1]
+            if key:
+                os.environ.setdefault(key, value)
+
+
+_load_env_file(os.environ.get('OPS_WIKI_ENV_FILE', os.path.join(_PROJECT_ROOT, '.env')))
 
 # 个人数据资产根目录（不进 git，避免私人数据上传到第三方代码仓库）
 # Personal asset root (outside git, so private data is never pushed to a remote)
@@ -28,12 +55,42 @@ os.makedirs(_IMAGES_DIR, exist_ok=True)
 
 
 class Config:
-    # 会话签名密钥：优先环境变量注入，避免密钥随代码仓库扩散
-    # Session signing secret: prefer env injection so it never has to live in code
-    SECRET_KEY = os.environ.get(
-        'OPS_WIKI_SECRET_KEY',
-        "1cc8fbc505ebad423701f0e1eb3ee118afc32efb230fd38eb8dbb6604a55cf3e",
+    # 会话签名密钥：必须由 .env / 环境变量提供，源码不再保留固定兜底值
+    # Session signing secret: must come from .env/env; no static fallback in source
+    SECRET_KEY = os.environ.get('OPS_WIKI_SECRET_KEY', '').strip()
+    if not SECRET_KEY:
+        raise RuntimeError(
+            'OPS_WIKI_SECRET_KEY is not set; run scripts/init_security_env.py first'
+        )
+
+    # 会话 Cookie：HTTPS 隧道下强制 Secure；HttpOnly + SameSite 防脚本/跨站读取
+    # Session cookie: Secure behind the HTTPS tunnel, HttpOnly and SameSite=Lax
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SECURE = os.environ.get('OPS_WIKI_COOKIE_SECURE', '1') == '1'
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    PERMANENT_SESSION_LIFETIME = timedelta(
+        hours=int(os.environ.get('OPS_WIKI_SESSION_HOURS', '12'))
     )
+
+    # 请求体上限（上传/导入），以及反向代理信任开关
+    # Request body limit (uploads/imports) and reverse-proxy trust switch
+    MAX_CONTENT_LENGTH = int(os.environ.get('OPS_WIKI_MAX_UPLOAD_MB', '64')) * 1024 * 1024
+    TRUST_PROXY = os.environ.get('OPS_WIKI_TRUST_PROXY', '1') == '1'
+    ALLOWED_ORIGINS = [
+        origin.strip().rstrip('/')
+        for origin in os.environ.get('OPS_WIKI_ALLOWED_ORIGINS', '').split(',')
+        if origin.strip()
+    ]
+    ENABLE_HSTS = os.environ.get('OPS_WIKI_HSTS', '0') == '1'
+
+    # 注册与两步验证：默认关闭公开注册；TOTP 密钥为空时自动禁用 2FA
+    # Registration and 2FA: public registration is off by default; empty TOTP secret disables 2FA
+    ALLOW_REGISTRATION = os.environ.get('OPS_WIKI_ALLOW_REGISTRATION', '0') == '1'
+    SETUP_TOKEN = os.environ.get('OPS_WIKI_SETUP_TOKEN', '')
+    TOTP_SECRET = os.environ.get('OPS_WIKI_TOTP_SECRET', '').strip()
+    TOTP_ISSUER = os.environ.get('OPS_WIKI_TOTP_ISSUER', 'OpsWiki')
+    MIN_PASSWORD_LENGTH = int(os.environ.get('OPS_WIKI_MIN_PASSWORD_LENGTH', '12'))
+
     # 数据库文件路径（模块级常量同值，供脚本直接引用）
     # Database file path (mirrors the module-level constant for scripts)
     DB_PATH = DB_PATH

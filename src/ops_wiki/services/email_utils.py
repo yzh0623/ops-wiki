@@ -32,11 +32,10 @@ def send_notification(to_email: str, subject: str, body: str, app=None) -> bool:
 
     cfg = _get_smtp_config(app)
 
-    # 未配置服务器地址 = 关闭邮件，仅写日志
-    # No server configured means mail is off; just log it
+    # 未配置服务器地址 = 关闭邮件；不记录收件人/正文，避免日志泄露隐私
+    # No server configured means mail is off; do not log recipient/body (privacy)
     if not cfg['server']:
-        logger.info('[EMAIL DISABLED] To: %s | Subj: %s | Body: %s',
-                    to_email, subject, body[:200])
+        logger.info('[EMAIL DISABLED] Notification skipped (SMTP not configured)')
         return False
 
     try:

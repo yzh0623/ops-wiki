@@ -8,18 +8,20 @@
 
 ---
 
-> ## ⚠️ 请勿部署到公网
+> ## ⚠️ 公网访问说明
 >
-> **本项目只适用于个人知识库或团队内网使用，请务必不要把它直接暴露到公网。**
+> 本项目默认只监听 `127.0.0.1`。当前部署通过 **cloudflared 快速隧道 + 应用层加固**提供远程访问：登录失败限流/锁定、关闭公开注册、CSRF 同源校验、CSP/安全响应头、上传大小与魔数校验。TOTP 两步验证为**可选能力**，当前部署按用户决定关闭。
 >
-> 它的定位是一个轻量的内部工具，**没有针对高强度攻击做过防护加固**：没有 WAF、没有登录失败锁定与速率限制、没有审计日志与入侵检测，安全边界基本就是 Python / Flask / SQLite 的默认水平。一旦直接暴露在公网，很容易被扫描器发现，进而遭到暴力破解、漏洞利用或拒绝服务攻击，**文章内容、账号密码哈希、RSA 私钥等重要数据都可能被窃取**。
+> 快速隧道没有 Cloudflare Access / WAF，也不是面向多租户的高安全方案；它适合个人自用，**不适合直接给不受信任的多人使用**。
 >
-> 请只在下列场景使用：
-> - 本机自用（仅监听 `127.0.0.1`）
-> - 局域网 / VPN / 内网环境
-> - 确需远程访问时，请自行在前端加一层成熟的反向代理，并做好鉴权、限流、TLS 与访问控制
+> 使用前请确认：
+> - `.env` 已由 `scripts/init_security_env.py` 生成，且 `OPS_WIKI_SECRET_KEY` 不是示例值；
+> - 公开注册保持关闭（`OPS_WIKI_ALLOW_REGISTRATION=0`），新增用户走本机 `scripts/manage_users.py`；
+> - 使用足够长且唯一的密码（建议 ≥12 位）；
+> - 如需启用 TOTP，务必先在本机配置好 Authenticator 再开启，避免远程首次登录拿不到密钥；
+> - 备份文件包含 RSA 私钥，必须与数据库同等保护。
 >
-> **如因擅自公开到公网而遭遇攻击、导致数据泄漏或其他损失，作者一概不承担责任。**
+> 如果需要固定域名和边缘身份验证，建议升级为 **命名隧道 + Cloudflare Access**，或改用 Tailscale/VPN。快速隧道地址每次重启都会变化；任何公网暴露都不存在“绝对安全”，请自行评估并承担风险。
 
 ---
 
@@ -162,16 +164,16 @@
 
 | 文件 | 需要修改的项 | 默认值（作者机器） | 说明 |
 |------|--------------|--------------------|------|
-| `src/ops_wiki/core/config.py` | `_ASSET_ROOT` | `/home/ph/Documents/docs/myself/knowledge` | **必改**。数据库与图片的存放根目录。别的机器上通常无权在该路径创建目录，不改会直接报权限错误 |
-| `src/ops_wiki/core/config.py` | `Config.SECRET_KEY` | 一段固定的十六进制字符串 | **必改**。影响 session 签名（不参与内容加密，内容走 RSA）。多实例部署时更要保证一致且保密 |
-| `run.sh` | `CONDA_ENV` | `wiki` | **必改**。你要使用的 conda 环境名 |
-| `run.sh` | `CONDA_BASE` | `/home/ph/.conda` | **必改**。conda 的安装位置 |
-| `run.sh` | `source ".../conda.sh"` | `/root/miniconda3/etc/profile.d/conda.sh` | **必改**。conda 初始化脚本路径，最容易漏掉，不对就起不来 |
-| `run.sh` | `LOG_DIR` | `/home/ph/Documents/logs/ops-wiki` | 日志与 PID 文件目录，需保证可写 |
-| `run.sh` | `HOST` / `PORT` | `0.0.0.0` / `5100` | 监听地址与端口。自用建议改成 `127.0.0.1` |
-| `wsgi.py` | `LOG_DIR` 默认值 | `/home/ph/Documents/logs/ops-wiki` | 直接 `python wsgi.py` 运行时的日志目录；用 `run.sh` 时会由环境变量覆盖 |
+| `src/ops_wiki/core/config.py` | `_ASSET_ROOT` | `/Users/paohe/Documents/workspaces/digitman/knowledge/bak-lite/` | **必改**。数据库与图片的存放根目录。别的机器上通常无权在该路径创建目录，不改会直接报权限错误 |
+| `.env` | `OPS_WIKI_SECRET_KEY`（必需）/ `OPS_WIKI_TOTP_SECRET`（可选） | 由 `scripts/init_security_env.py` 生成 | **必须保密**。SECRET_KEY 影响 session 签名；TOTP_SECRET 非空才启用两步验证。不要提交 Git |
+| `run.sh` | `CONDA_ENV` | `wiki` | 你要使用的 conda 环境名 |
+| `run.sh` | `CONDA_BASE` | `/Users/paohe/miniconda3` | conda 的安装位置 |
+| `run.sh` | `source ".../conda.sh"` | `/Users/paohe/miniconda3/etc/profile.d/conda.sh` | conda 初始化脚本路径，不对就起不来 |
+| `run.sh` | `LOG_DIR` | `/Users/paohe/Documents/logs/ops-wiki` | 日志、PID、隧道 URL 目录，需保证可写 |
+| `run.sh` | `OPS_WIKI_HOST` / `OPS_WIKI_PORT` | `127.0.0.1` / `5100` | 只监听本机；公网访问统一经 cloudflared |
+| `run.sh` | `CLOUDFLARED_BIN` | `./cloudflared` | 快速隧道二进制；也可换成 PATH 中的 cloudflared |
 | `src/ops_wiki/core/config.py` | `MAIL_SERVER` 等 | 未定义 | 需要邮件通知时自行在 `Config` 里补上（见「配置」第 3 点） |
-| 环境变量 | `OPS_WIKI_EMBED_MODEL` | `/home/ph/Documents/modelscope/qwen/embedding` | 本地 embedding 模型目录，模型需自行下载 |
+| 环境变量 | `OPS_WIKI_EMBED_MODEL` | `~/Documents/modelscope/qwen/embedding` | 本地 embedding 模型目录，模型需自行下载 |
 
 > 只改 `run.sh` 的 conda 路径和 `config.py` 的 `_ASSET_ROOT` 这两处，基本就能在本机跑起来；其余按需调整（参考下面的「环境变量速查」表）。
 >
@@ -256,39 +258,56 @@ python scripts/build_vectors.py --prune      # 顺带清理已删除节点的残
 
 ### 启动
 
-项目提供了 `run.sh` 一键脚本，使用 conda 的 `wiki` 环境，日志输出到 `/home/ph/Documents/logs/ops-wiki`。
-
-> ⚠️ 首次使用前请先按「部署前必须修改的地方」改掉 `run.sh` 里的 conda 路径（`CONDA_ENV`、`CONDA_BASE`、`conda.sh` 的路径）和 `LOG_DIR`，否则会启动失败。
+项目提供了 `run.sh` 一键脚本，默认：**gunicorn 单 worker + gthread 8 线程 + 只监听 `127.0.0.1:5100` + 自动启动 cloudflared 快速隧道**。日志与隧道状态在 `/Users/paohe/Documents/logs/ops-wiki`。
 
 ```bash
-./run.sh start     # 启动（后台运行，开发模式 Flask 内置服务器）
-./run.sh stop      # 停止
-./run.sh restart   # 重启
-./run.sh status    # 查看状态
+# 首次部署先生成本地密钥；TOTP 为可选，不需要可删掉 .env 里的 OPS_WIKI_TOTP_SECRET
+python scripts/init_security_env.py --account your@email
+
+./run.sh start     # 启动 app + 公网隧道
+./run.sh stop      # 先停隧道，再停 app
+./run.sh restart   # 重启两者
+./run.sh status    # 查看 app PID / 隧道 PID / 公网地址
+./run.sh url       # 只打印当前公网地址
+./run.sh tunnel    # app 已运行时只补启动隧道
 ```
 
-默认监听 `0.0.0.0:5100`，浏览器打开 `http://localhost:5100` 即可。第一个注册的账号自动是管理员，后续注册需要管理员审批才能登录。
-
-生产环境使用 gunicorn：
+- 公网地址是 `https://<随机>.trycloudflare.com`，**每次重启都会变化**；用 `./run.sh url` 查看当前地址。
+- **当前部署 TOTP 已关闭**：登录页只需要邮箱 + 密码。若以后想启用 2FA，先在本机运行 `python scripts/init_security_env.py --force` 生成新的 `logs/ops-wiki/totp-setup.txt`（会同时轮换 SECRET_KEY），把其中的 `otpauth://` 加入 Authenticator，再重启并让 `OPS_WIKI_TOTP_SECRET` 生效；不要在远程首次登录前开启，否则会拿不到 6 位码。
+- 公开注册默认关闭；新增用户或重置密码用本机 CLI：
 
 ```bash
-OPS_WIKI_MODE=gunicorn ./run.sh start
-# 或手动：
-gunicorn -w 1 -b 0.0.0.0:5100 wsgi:app
+python scripts/manage_users.py list
+python scripts/manage_users.py create --email user@example.com --nickname Name --admin
+python scripts/manage_users.py passwd --email user@example.com
 ```
 
-> `run.sh` 已把 gunicorn 的 worker 数固定为 `1`（脚本里的 `WORKERS`），**不要调大** —— 原因见下面的单进程说明。
+- 想临时禁用隧道：`.env` 设 `OPS_WIKI_TUNNEL=0`；想本机调试用 Flask 内置服务器：`OPS_WIKI_MODE=dev ./run.sh start`。
+- 不要直接监听 `0.0.0.0`；公网入口只应经过 cloudflared。
 
-> ⚠️ **语义检索请单进程运行**（`OPS_WIKI_MODE=dev`，或 gunicorn `-w 1`）。模型常驻内存约 2.7GB，每个 worker 都会加载一份；而且异步转换的完成事件保存在进程内存里，多 worker 时「保存」和「轮询提示」可能落在不同进程，toast 会收不到。
+> `run.sh` 固定 gunicorn worker 数为 `1`，**不要调大**：embedding 模型常驻约 2.7GB，多 worker 会各自加载一份；异步索引事件也保存在进程内存里。
+>
+> `run.sh` 的 `--metrics` 端口默认 `20242`，避免与 ai-coach 的 cloudflared 冲突；遇到 cloudflared `429` 会自动 60s/120s 退避重试。
 
 ### 环境变量速查
 
 | 变量 | 作用 | 默认值 |
 |------|------|--------|
-| `OPS_WIKI_MODE` | `dev`（Flask 内置服务器）或 `gunicorn` | `dev` |
-| `LOG_DIR` | 日志目录 | `/home/ph/Documents/logs/ops-wiki` |
+| `OPS_WIKI_MODE` | `dev`（Flask 内置服务器）或 `gunicorn` | `gunicorn` |
+| `OPS_WIKI_HOST` / `OPS_WIKI_PORT` | app 监听地址 | `127.0.0.1` / `5100` |
+| `OPS_WIKI_TUNNEL` | `1` 启动 cloudflared；`0` 只跑本机 | `1` |
+| `OPS_WIKI_SECRET_KEY` | session 签名密钥（**必填**，`.env`） | 无默认，缺失即启动失败 |
+| `OPS_WIKI_TOTP_SECRET` | TOTP 密钥；留空则关闭 2FA | 当前部署留空（关闭） |
+| `OPS_WIKI_ALLOW_REGISTRATION` | `1` 临时开启公开注册 | `0` |
+| `OPS_WIKI_COOKIE_SECURE` | session cookie 是否 `Secure` | `1` |
+| `OPS_WIKI_TRUST_PROXY` | 是否信任 cloudflared 的 `X-Forwarded-*` | `1` |
+| `OPS_WIKI_MAX_UPLOAD_MB` | 单次请求体上限 | `64` |
+| `OPS_WIKI_SESSION_HOURS` | 登录会话有效期 | `12` |
+| `OPS_WIKI_MIN_PASSWORD_LENGTH` | 新密码最小长度 | `12` |
+| `OPS_WIKI_HSTS` | HTTPS 响应是否带 HSTS | `0` |
+| `LOG_DIR` | 日志、PID、隧道 URL 目录 | `/Users/paohe/Documents/logs/ops-wiki` |
 | `FLASK_DEBUG` | 是否开启 Flask debug | `false` |
-| `OPS_WIKI_EMBED_MODEL` | embedding 模型目录 | `/home/ph/Documents/modelscope/qwen/embedding` |
+| `OPS_WIKI_EMBED_MODEL` | embedding 模型目录 | `~/Documents/modelscope/qwen/embedding` |
 | `OPS_WIKI_EMBED_DEVICE` | 推理设备 | `cpu` |
 | `OPS_WIKI_EMBED_DTYPE` | 权重精度 `fp32` / `bf16` | `fp32` |
 | `OPS_WIKI_EMBED_THREADS` | CPU 推理线程数 | `4` |
@@ -375,8 +394,9 @@ ops-wiki/
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/register` | 注册（首用户自动激活 + 管理员），生成 RSA-2048 密钥对 |
-| POST | `/login` | 登录（需已激活） |
+| GET | `/config` | 公开登录页配置：`registration_enabled` / `totp_required` |
+| POST | `/register` | 注册；**默认关闭**。临时开启时空库首个用户必须提交 `setup_token`，新密码至少 12 位 |
+| POST | `/login` | 登录（密码 + 可选 TOTP；失败限流：IP 20/5min、邮箱 10/15min） |
 | POST | `/logout` | 登出 |
 | GET | `/me` | 当前用户信息 |
 
@@ -409,6 +429,7 @@ curl -H "X-API-Key: owk_xxx" "http://127.0.0.1:5100/api/nodes/semantic-search?q=
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
+| GET | `/health` | 无鉴权健康检查（供 run.sh/隧道就绪探测），只返回 `{"status":"ok"}` |
 | GET | `/nodes` | 获取文档树（`?flat=true` 返回平铺列表） |
 | POST | `/nodes` | 创建节点（document 或 article，同级标题不可重复） |
 | GET | `/nodes/:id` | 获取节点详情（含解密内容、被授权者列表、`is_owner` 标记）。返回 `locked`；锁定文章该接口始终 `content` 为空（前端展示密码遮罩），需另行调用 `/unlock` 获取明文 |
@@ -509,6 +530,31 @@ python scripts/check_i18n.py
 - 分块文本会以明文形式存入 `node_chunk`（用于展示命中片段）。若对这一点敏感，可以改为只存向量、检索时再解密取片段。
 - 邮件通知的语言跟随**分享者的当前界面语言**，而不是收件人的语言。
 - 数据库、图片、日志都在 `.gitignore` 里，不会随代码提交；`_ASSET_ROOT` 是作者机器上的绝对路径，部署到别处记得改。
+
+## 公网访问安全模型（快速隧道）
+
+当前公网访问 = **cloudflared 快速隧道 + 应用层加固**：
+
+- app 只监听 `127.0.0.1:5100`；gunicorn 单 worker + 8 gthread，`ProxyFix` 解析 cloudflared 的 `X-Forwarded-Proto/Host/For`。
+- 登录：密码 + 可选 TOTP；**当前部署 TOTP 关闭**。IP 20 次失败/5 分钟、邮箱 10 次失败/15 分钟；未知邮箱也执行一次 dummy scrypt，降低时序枚举。
+- 会话：`HttpOnly`、`Secure`、`SameSite=Lax`、12 小时过期；停用账号的旧 session 立即失效。
+- 注册默认关闭；空库首次初始化必须提供本机 `OPS_WIKI_SETUP_TOKEN`（正常部署直接用 `manage_users.py create`）。
+- 所有非 GET 请求校验 `Origin`/`Referer` 同源（无 Origin 的非浏览器客户端放行，由登录/API Key 鉴权负责）。
+- 安全响应头：CSP（`script-src 'self'`）、`X-Frame-Options: DENY`、`nosniff`、`Referrer-Policy`、`Permissions-Policy`、`X-Robots-Tag`；`/`、`/api/*`、`/images/*` 禁止缓存。
+- 上传：请求体 64MB 上限、图片单张 20MB、按魔数识别格式；图片文件名使用 `secrets.token_hex`。
+- Mermaid 使用 `antiscript` 并把渲染 SVG 再过 DOMPurify；DOMPurify 缺失时预览 fail closed。
+- 数据权限：创建/移动/批量导入只能挂到自己的节点下；删除包含他人子节点的父节点会被拒绝；API Key 的标题/语义检索按完整祖先链排除「文档保护」子树。
+
+**残余风险：**
+
+- 快速隧道没有 Cloudflare Access / WAF；登录限流、关闭注册、CSRF 与 CSP 是主防线。需要更强保障时请升级为**命名隧道 + Cloudflare Access**，或使用 Tailscale/VPN。
+- **TOTP 当前关闭时，密码是唯一凭据**：必须使用足够长且唯一的密码，不要复用其他网站密码；如怀疑泄露，立即用 `manage_users.py passwd` 轮换。
+- 快速隧道 URL 每次重启都会变化，且没有 uptime 保证；URL 不是访问控制手段。
+- TOTP 为可选能力；启用时是单用户全局密钥，以后新增多个用户时应改为每用户独立 TOTP。
+- `/images/<file>` 仍只校验登录，没有按节点 ACL；单用户 + 关闭注册 + 强随机文件名下可接受。
+- 限流在进程内存中，重启清零；日志有轮转但不是防篡改审计库。
+- SQLite 内含 RSA 私钥；备份文件必须与数据库同等保护。
+- Word/Excel 解析（含 LibreOffice）以应用用户权限运行；上传入口仅限已登录所有者。
 
 ## 许可
 

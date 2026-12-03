@@ -46,6 +46,7 @@ const I18n = (() => {
       // ── 登录 / 注册 · Auth screens ──
       'auth.email': 'Email',
       'auth.password': 'Password',
+      'auth.totp': '6-digit code',
       'auth.login': 'Log in',
       'auth.noAccount': 'No account?',
       'auth.signUp': 'Sign up',
@@ -284,6 +285,7 @@ const I18n = (() => {
       // ── 登录 / 注册 · Auth screens ──
       'auth.email': '邮箱',
       'auth.password': '密码',
+      'auth.totp': '6 位验证码',
       'auth.login': '登录',
       'auth.noAccount': '没有账号？',
       'auth.signUp': '注册账号',

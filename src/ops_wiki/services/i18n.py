@@ -94,6 +94,10 @@ EN = {
     '没有可导入的数据': 'No data to import',
     '目标节点不存在': 'Target node not found',
     '只能导入到自己的节点下': 'You can only import into your own nodes',
+    '只能在自己的节点下创建': 'You can only create nodes under your own nodes',
+    '只能移动到自己的节点下': 'You can only move nodes under your own nodes',
+    '存在不属于你的子节点，无法删除': 'Cannot delete: some descendants are not owned by you',
+    '一次最多导入 500 个节点': 'At most 500 nodes can be imported at once',
     '请选择文件': 'Please choose a file',
     '仅支持 .doc/.docx 格式': 'Only .doc/.docx format is supported',
     '仅支持 .xlsx/.xls 格式': 'Only .xlsx/.xls format is supported',
@@ -108,9 +112,17 @@ EN = {
     '请选择图片文件': 'Please choose an image file',
     '读取图片失败': 'Failed to read the image',
     '保存图片失败': 'Failed to save the image',
+    '图片超过 20MB': 'Image exceeds 20 MB',
+    '图片内容无效': 'Invalid image content',
     '外链图片转换任务已开始': 'Remote image conversion started',
     '已有转换任务在进行中': 'A conversion task is already running',
     # 认证 / Authentication
+    '注册已关闭': 'Registration is closed',
+    '初始化令牌错误': 'Invalid setup token',
+    '两步验证码错误': 'Invalid two-factor code',
+    '尝试过于频繁，请稍后再试': 'Too many attempts; please try again later',
+    '请求来源不合法': 'Invalid request origin',
+    '文件过大': 'File is too large',
     '邮箱不能为空': 'Email is required',
     '邮箱格式不正确': 'Invalid email format',
     '密码至少6位': 'Password must be at least 6 characters',
@@ -133,6 +145,8 @@ EN = {
 # 带参数的中文提示 -> 英文模板（顺序敏感：更具体的放前面）
 # Parameterised messages: regex to English template (specific rules first)
 PATTERNS = [
+    (re.compile(r'密码至少(\d+)位'),
+     lambda m: f'Password must be at least {m.group(1)} characters'),
     (re.compile(r'不支持的文件格式: (.+)，请使用 Markdown 导入'),
      lambda m: f'Unsupported file format: {m.group(1)}; please use Markdown import'),
     (re.compile(r'不支持的文件格式: (.+)'),

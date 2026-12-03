@@ -14,13 +14,32 @@ image route, and initialise the database plus the vector tables.
 import os
 import logging
 
-from flask import Flask, g, jsonify, request, send_from_directory
+from flask import Flask, Response, g, jsonify, request, send_from_directory
 from flask_login import current_user, login_required
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .extensions import db, login_manager
 from .config import Config
+from ..services.security import client_ip, request_origin_allowed
 
 logger = logging.getLogger(__name__)
+
+# 全局 CSP：没有内联 <script>，所以 script-src 只允许同源；
+# KaTeX/Mermaid 的内联样式需要 style-src 'unsafe-inline'。
+# Global CSP: there are no inline <script> blocks, so scripts stay same-origin;
+# KaTeX/Mermaid need inline styles.
+_APP_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "img-src 'self' data: https:; "
+    "connect-src 'self' https://fonts.gstatic.com; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self'"
+)
 
 
 def create_app() -> Flask:
@@ -30,6 +49,27 @@ def create_app() -> Flask:
         static_folder=os.path.join(Config.WEB_DIR, 'static'),
     )
     app.config.from_object(Config)
+
+    # 仅在本机反向代理（cloudflared）后面信任 X-Forwarded-*；origin 只监听 loopback
+    # Trust X-Forwarded-* only behind the local cloudflared proxy; origin is loopback-only
+    if app.config.get('TRUST_PROXY'):
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=0
+        )
+
+    # 健康检查与 robots：供隧道就绪探测 / 禁止搜索引擎索引
+    # Health check and robots: used by the tunnel readiness probe / block indexing
+    @app.route('/api/health', methods=['GET'])
+    def health():
+        return jsonify({'status': 'ok'}), 200
+
+    @app.route('/robots.txt', methods=['GET'])
+    def robots():
+        return Response('User-agent: *\nDisallow: /\n', mimetype='text/plain')
+
+    @app.errorhandler(413)
+    def request_too_large(_error):
+        return jsonify({'error': '文件过大'}), 413
 
     # 响应 JSON 时按请求语言翻译 error / message（默认英文）
     # Translate error/message fields when serialising JSON (English by default)
@@ -67,7 +107,10 @@ def create_app() -> Flask:
     @login_manager.user_loader
     def load_user(user_id):
         from ..models import User
-        return User.query.get(int(user_id))
+        user = User.query.get(int(user_id))
+        # 停用账号的现有 session 立即失效，而不是等到 cookie 过期
+        # Deactivated accounts lose their live sessions immediately
+        return user if user and user.is_active else None
 
     # API Key 鉴权（X-API-Key / Bearer）：仅读取场景的机器对接
     # API key auth (X-API-Key / Bearer) for read-only machine integration
@@ -90,6 +133,51 @@ def create_app() -> Flask:
         if getattr(g, 'auth_via_api_key', False):
             return jsonify({'error': 'API 密钥仅有只读权限'}), 403
         return None
+
+    # 全局 CSRF 防线：所有非安全方法必须来自同源（浏览器跨站 POST 会带 Origin）
+    # Global CSRF defense: every unsafe method must be same-origin (browsers send Origin)
+    @app.before_request
+    def _enforce_same_origin():
+        if request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return None
+        # 强制解析 session / API Key；API Key 写请求已在上一个守卫被拒绝
+        # Force auth resolution; API-key writes were already rejected above
+        _ = current_user.get_id()
+        if getattr(g, 'auth_via_api_key', False):
+            return None
+        if not request_origin_allowed(app.config.get('ALLOWED_ORIGINS')):
+            logger.warning(
+                'csrf rejected ip=%s method=%s path=%s origin=%s referer=%s',
+                client_ip(), request.method, request.path,
+                request.headers.get('Origin'), request.headers.get('Referer'),
+            )
+            return jsonify({'error': '请求来源不合法'}), 403
+        return None
+
+    @app.after_request
+    def _add_security_headers(response):
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        response.headers.setdefault('X-Frame-Options', 'DENY')
+        response.headers.setdefault('Referrer-Policy', 'no-referrer')
+        response.headers.setdefault(
+            'Permissions-Policy', 'camera=(), microphone=(), geolocation=()'
+        )
+        response.headers.setdefault('X-Robots-Tag', 'noindex, nofollow')
+        # 不覆盖 /images/*.svg 路由已经设置的更严格 sandbox CSP
+        # Do not overwrite the stricter sandbox CSP already set by the SVG route
+        if 'Content-Security-Policy' not in response.headers:
+            response.headers['Content-Security-Policy'] = _APP_CSP
+        if app.config.get('ENABLE_HSTS') and request.is_secure:
+            response.headers.setdefault(
+                'Strict-Transport-Security', 'max-age=31536000'
+            )
+        if (
+            request.path == '/'
+            or request.path.startswith('/api/')
+            or request.path.startswith('/images/')
+        ):
+            response.headers['Cache-Control'] = 'no-store'
+        return response
 
     # SQLite 默认不开外键约束，手动打开；同时在每个连接上加载 sqlite-vec 扩展
     # SQLite does not enforce foreign keys by default; also load sqlite-vec per connection

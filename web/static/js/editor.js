@@ -203,7 +203,11 @@ const WikiEditor = (() => {
         if (typeof DOMPurify !== 'undefined') {
           return DOMPurify.sanitize(html);
         }
-        return html;
+        // DOMPurify 缺失时 fail closed：不再回退原始 HTML
+        // Fail closed when DOMPurify is missing: never return raw HTML
+        const safe = document.createElement('div');
+        safe.textContent = html;
+        return '<pre class="md-fallback">' + safe.innerHTML + '</pre>';
       } catch (e) {
         return '<p>' + I18n.t('editor.renderFailed') + '</p>';
       }
@@ -216,6 +220,19 @@ const WikiEditor = (() => {
   // ─── Mermaid rendering: post-process ```mermaid blocks after marked parsing ───
   let mermaidReady = false;
   let mermaidTimer = null;
+
+  // Mermaid 生成的 SVG 也必须过 DOMPurify：securityLevel 只约束 Mermaid 自身，
+  // 不能替代 HTML 注入防线；DOMPurify 缺失时返回空串让调用方 fail closed。
+  // Mermaid SVG also goes through DOMPurify; securityLevel is not an HTML-injection
+  // defense. Return an empty string when DOMPurify is missing so callers fail closed.
+  function sanitizeMermaidSvg(svg) {
+    if (typeof DOMPurify === 'undefined') return '';
+    try {
+      return DOMPurify.sanitize(svg);
+    } catch (_) {
+      return '';
+    }
+  }
 
   // 源码 -> 渲染结果 的缓存。重新解析 Markdown 后用它同步回填没改动的图表；
   // 否则每次输入图表都会先退回代码块，预览随之闪烁、高度抖动、滚动位置被夹紧。
@@ -315,7 +332,7 @@ const WikiEditor = (() => {
       try {
         mermaid.initialize({
           startOnLoad: false,
-          securityLevel: 'loose',
+          securityLevel: 'antiscript',
           theme: 'base',
           fontFamily: 'inherit',
         });
@@ -333,10 +350,12 @@ const WikiEditor = (() => {
       host.replaceChildren();
       try {
         const { svg } = await mermaid.render(id, src, host);
-        rememberMermaidResult(src, { id, svg });
+        const safeSvg = sanitizeMermaidSvg(svg);
+        if (!safeSvg) throw new Error('mermaid sanitize failed');
+        rememberMermaidResult(src, { id, svg: safeSvg });
         const box = document.createElement('div');
         box.className = 'mermaid-block';
-        box.innerHTML = svg;
+        box.innerHTML = safeSvg;
         swapMermaidBlock(pre, box);
       } catch (_) {
         // 坏图的结果也缓存，避免每次输入都重复解析同一份语法错误

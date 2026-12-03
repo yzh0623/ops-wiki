@@ -210,6 +210,15 @@ const App = (() => {
 
   // Bind dialog event handlers
   function bindDialogs() {
+    // CSP 不允许内联 onclick：统一用 data-close 关闭对话框
+    // CSP forbids inline onclick: close dialogs through data-close
+    document.querySelectorAll('[data-close]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = document.getElementById(btn.dataset.close);
+        if (target) target.style.display = 'none';
+      });
+    });
+
     const batchSaveBtn = document.getElementById('btn-batch-save');
     if (batchSaveBtn) {
       batchSaveBtn.addEventListener('click', handleBatchSave);
