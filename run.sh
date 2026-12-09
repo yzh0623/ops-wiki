@@ -13,15 +13,10 @@ set -euo pipefail
 
 # ---- 路径与运行参数 / paths and runtime options ----
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CONDA_ENV="${CONDA_ENV:-wiki}"
-CONDA_BASE="${CONDA_BASE:-/Users/paohe/miniconda3}"
-PYTHON_BIN="${CONDA_BASE}/envs/${CONDA_ENV}/bin/python"
 
-# conda 初始化脚本 / conda init
-source "${CONDA_BASE}/etc/profile.d/conda.sh"
-
-# 加载本地安全配置（.env 不提交 Git；可用 OPS_WIKI_ENV_FILE 覆盖）
-# Load local security config (.env is not committed; OPS_WIKI_ENV_FILE may override)
+# 先加载本地配置（.env 不提交 Git；可用 OPS_WIKI_ENV_FILE 覆盖），
+# 这样 .env 里的 CONDA_BASE / LOG_DIR 才能参与下面的默认值解析。
+# Load local config first so CONDA_BASE / LOG_DIR from .env take effect below.
 ENV_FILE="${OPS_WIKI_ENV_FILE:-${PROJECT_DIR}/.env}"
 if [[ -f "${ENV_FILE}" ]]; then
     set -a
@@ -30,8 +25,37 @@ if [[ -f "${ENV_FILE}" ]]; then
     set +a
 fi
 
+CONDA_ENV="${CONDA_ENV:-wiki}"
+# conda 根目录：环境变量/.env 指定优先，其次 `conda info --base`，
+# 再探测常见安装位置，最后回退作者 Mac 路径。
+# conda base: explicit env/.env value first, then `conda info --base`,
+# then common install locations, finally the author's Mac path.
+if [[ -z "${CONDA_BASE:-}" ]]; then
+    if command -v conda >/dev/null 2>&1; then
+        CONDA_BASE="$(conda info --base 2>/dev/null || true)"
+    fi
+    if [[ -z "${CONDA_BASE:-}" ]]; then
+        for _candidate in "${HOME}/miniconda3" "${HOME}/anaconda3" \
+            /opt/miniconda3 /opt/anaconda3 /usr/local/miniconda3; do
+            if [[ -d "${_candidate}/envs" ]]; then
+                CONDA_BASE="${_candidate}"
+                break
+            fi
+        done
+    fi
+fi
+CONDA_BASE="${CONDA_BASE:-/Users/paohe/miniconda3}"
+PYTHON_BIN="${CONDA_BASE}/envs/${CONDA_ENV}/bin/python"
+
+# conda 初始化脚本 / conda init（缺失不致命，仅影响 conda activate）
+# conda init script (non-fatal if missing; only `conda activate` needs it)
+if [[ -f "${CONDA_BASE}/etc/profile.d/conda.sh" ]]; then
+    # shellcheck disable=SC1091
+    source "${CONDA_BASE}/etc/profile.d/conda.sh"
+fi
+
 # 日志与状态目录 / log and state directory
-LOG_DIR="${LOG_DIR:-/Users/paohe/Documents/logs/ops-wiki}"
+LOG_DIR="${LOG_DIR:-${HOME}/Documents/logs/ops-wiki}"
 mkdir -p "${LOG_DIR}"
 chmod 700 "${LOG_DIR}" 2>/dev/null || true
 umask 077
