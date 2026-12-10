@@ -9,6 +9,10 @@ Bulk-encode articles from wiki.sqlite into vectors and store them in sqlite-vec.
     python scripts/build_vectors.py --node-id 10    # 只重建某一篇（试跑/验证）
     python scripts/build_vectors.py --prune         # 顺带清理已删除节点的残留向量
 
+    GPU 加速（需要 CUDA 版 torch）/ GPU acceleration (CUDA build of torch):
+    OPS_WIKI_EMBED_DEVICE=gpu OPS_WIKI_EMBED_DTYPE=fp16 OPS_WIKI_EMBED_BATCH=32 \
+        python scripts/build_vectors.py --rebuild
+
 说明 / Notes:
     - 密文（node.encrypted_key 非空）用所有者 RSA 私钥解密后再编码
       Encrypted content is decrypted with the owner's RSA key before encoding
@@ -16,8 +20,10 @@ Bulk-encode articles from wiki.sqlite into vectors and store them in sqlite-vec.
       Empty nodes and locked articles are skipped so locked text cannot leak
     - 日常编辑由保存后的异步任务处理，脚本只用于首建与手工重建
       Daily edits are handled by the async worker; this script is for first builds
-    - CPU 推理实测约 0.55 块/秒，作者的数据量（约 800 块）首建约 20-30 分钟
-      CPU throughput is ~0.55 chunks/s; ~800 chunks take roughly 20-30 minutes
+    - CPU 推理实测约 0.55 块/秒，作者的数据量（约 800 块）首建约 20-30 分钟；
+      RTX 3050 上 fp16 实测约 6 块/秒（约 6000 块约 16 分钟）
+      CPU throughput is ~0.55 chunks/s (~800 chunks take 20-30 minutes);
+      fp16 on an RTX 3050 measured ~6 chunks/s (~6000 chunks in about 16 minutes)
 '''
 from __future__ import annotations
 
@@ -33,7 +39,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..',
 from ops_wiki.core.config import Config  # noqa: E402
 from ops_wiki.services import vector_store as vs  # noqa: E402
 from ops_wiki.services.chunker import chunk_document  # noqa: E402
-from ops_wiki.services.embedding import embed_documents  # noqa: E402
+from ops_wiki.services.embedding import device_label, embed_documents  # noqa: E402
 from ops_wiki.services.indexer import (  # noqa: E402
     model_tag,
     node_plaintext,
@@ -109,7 +115,11 @@ def main() -> int:
     failed = 0
     started = time.time()
 
-    print(f'[开始] 待处理节点 {total} 个，模型 {tag}，设备 {Config.EMBED_DEVICE}', flush=True)
+    print(
+        f'[开始] 待处理节点 {total} 个，模型 {tag}，'
+        f'设备 {device_label()}，精度 {Config.EMBED_DTYPE}',
+        flush=True,
+    )
 
     # ── 阶段一：解密 + 分块，收集待编码文本 ──
     # Phase 1: decrypt and chunk, collecting the texts to encode

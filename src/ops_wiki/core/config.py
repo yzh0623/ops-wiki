@@ -112,16 +112,18 @@ class Config:
     # Front-end assets directory (templates, static)
     WEB_DIR = os.path.join(_PROJECT_ROOT, 'web')
 
-    # ---- 语义检索（sqlite-vec + Qwen3-Embedding）----
-    # ---- Semantic search (sqlite-vec + Qwen3-Embedding) ----
+    # ---- 语义检索（sqlite-vec + 本地 embedding，BGE / Qwen3 均可）----
+    # ---- Semantic search (sqlite-vec + local embedding, BGE or Qwen3) ----
     # 本地 embedding 模型目录
     # Local embedding model directory
     EMBED_MODEL_PATH = os.environ.get(
         'OPS_WIKI_EMBED_MODEL',
         os.path.expanduser('~/Documents/modelscope/qwen/embedding'),
     )
-    # 推理设备：默认 cpu，显式不启用 GPU
-    # Inference device: CPU by default, GPU is deliberately not used
+    # 推理设备：本机固定 CPU（无显卡）；笔记本副本可设 OPS_WIKI_EMBED_DEVICE=gpu
+    # 走 CUDA；gpu/auto 映射 CUDA，不可用时自动回退 CPU
+    # Inference device: CPU on this host (no GPU); the laptop copy can set
+    # OPS_WIKI_EMBED_DEVICE=gpu for CUDA; gpu/auto falls back to CPU if unavailable
     EMBED_DEVICE = os.environ.get('OPS_WIKI_EMBED_DEVICE', 'cpu')
     # 权重精度：fp32（默认）或 bf16 / fp16（内存更省，GPU 上常用 fp16）
     # Weight precision: fp32 by default; bf16/fp16 save memory (fp16 on GPU)
