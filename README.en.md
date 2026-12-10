@@ -4,7 +4,7 @@ English | [中文](README.md)
 
 A lightweight, open-box team wiki built on Flask with a single-page application front end.
 
-It organizes documents as a tree, gives you Markdown editing with live preview, encrypts article content end to end, shares only with the people you choose, and ships with semantic search that runs locally on CPU. No heavy wiki platform to deploy — it works for one person or a whole team.
+It organizes documents as a tree, gives you a **block-level WYSIWYG editor** (type directly; Enter renders in place, so you rarely stare at Markdown source), encrypts article content end to end, shares only with the people you choose, and ships with semantic search that runs locally on CPU plus a per-user read-only API key you can rotate yourself. No heavy wiki platform to deploy — it works for one person or a whole team.
 
 ---
 
@@ -32,6 +32,67 @@ It organizes documents as a tree, gives you Markdown editing with live preview, 
 - **Limitation of liability**: The code is provided "as is", with no guarantee that it is defect-free or suitable for any particular scenario. The author is not liable for any direct or indirect loss (including data loss, business interruption, or legal disputes) arising from use, deployment, or further development of this tool.
 - **Acceptance**: By using, modifying, distributing, or deploying this project, you confirm that you have fully understood and accepted this entire disclaimer.
 
+## Upgrade Notes — Dec 10, 2026: Account lifecycle · Editor 2.0 · Interface refresh
+
+> Three long-standing annoyances are addressed: **user management had no closed loop** (creating accounts, changing passwords, rebinding emails and handover all required the CLI), **editing felt programmer-oriented** (source on the left, preview on the right; editing a table exposed the whole Markdown table), and **the UI lacked design intent** (four buttons crowded the top-right corner).
+> Three principles are unchanged: content encryption, permission isolation, and a read-only API.
+
+### 1. Account lifecycle (multi-user ready)
+
+| Capability | Before | Now |
+|------------|--------|-----|
+| First deploy | Empty DB required a `SETUP_TOKEN` plus a CLI-created account | **Tables and the bootstrap admin are created automatically**: when no admin exists, `admin / 123456` is created and a dialog shows it on the first page open; after the admin's first login the hint disappears for good |
+| Create a user | CLI `manage_users.py create` only | "New user" in the admin panel (**reuses the register dialog**, no password field, fixed initial password `123456`); the API key is provisioned at creation |
+| First login | Nothing enforced | **Forced password change**: accounts on the initial password must set a new one (≥12 chars, not equal to `123456`, the current password or the account name) before doing anything else |
+| Login identifier | Email only | Email (case-insensitive) or the `admin` alias; **binding an email permanently disables the alias**, exactly like every other account |
+| Email | Optional, unconstrained | The email is the login name; **once bound it cannot be unbound** (admins may rebind it); enforced in both UI and API |
+| Change / reset password | Local CLI only | Self-service change in the Account dialog; admins can reset any user to `123456` (**the user must change it at next login**; admins cannot reset themselves) |
+| Admin handover | None | Tick/untick "Administrator role" in the edit dialog; **you cannot revoke yourself**, and an admin without a bound email cannot be revoked (that account could no longer log in) |
+| API keys | CLI only | Provisioned at creation; users view the prefix and **regenerate + copy once** in Account; admins manage their own key too; **no endpoint ever returns someone else's key** |
+
+Supporting hardening: while an account is still on the initial password, **every write request other than change-password / logout / re-login is rejected with 403** (so a script cannot bypass the forced-change dialog); password changes and key rotation are rate limited; emails and key plaintext never reach the logs.
+
+**Migration**: startup adds `user.must_change_password` and `user.last_login_at` and backfills a default API key for every existing user — all idempotent.
+
+### 2. Editor 2.0: block-level WYSIWYG
+
+| Aspect | Before (split view) | Now (block editor) |
+|--------|---------------------|--------------------|
+| Layout | Markdown left / HTML preview right, draggable splitter | **Title on top, editor below**; the Markdown pane is no longer shown (it remains the hidden storage format) |
+| Render granularity | Whole page re-rendered on every keystroke | **Per block**: a broken block only shows its own error and raw text; everything else keeps rendering |
+| Editing | Edit the source | Click any block to edit it in place (no border, no fill, no placeholder text; typography and spacing identical to the rendered text — like writing on paper) |
+| Enter | Insert a newline only | **Enter = new line and freeze the current content** (split at the caret: the left part renders immediately, the right part continues editing); `Shift+Enter` keeps a soft line break |
+| Backspace | Stops at the line start | **Backspace at the start merges with the previous line** (previous content preserved; keep pressing to delete it); `Delete` at the end pulls the next line in; code blocks and tables are never merged (structure protection) |
+| Tables | Clicking exposes the whole table source | **In-place cell editing**: edit inside the cell; `Enter` / `Tab` / blur writes back to Markdown; `Esc` cancels |
+| Paste | Inserted as raw source at the caret | **Pasted Markdown is rendered into blocks** (splits at the caret while editing, appends at the end otherwise) with a caret ready afterwards; `Ctrl/⌘+Shift+V` keeps it as source |
+| LaTeX / Mermaid | Supported | Unchanged; also fixes the old bug where Mermaid **node labels were stripped by DOMPurify** (now SVG text labels — visible and still sanitised) |
+| Title | Right-click rename | Edit the title bar directly; Enter or blur saves and refreshes the tree |
+
+Saving, the 60-second autosave, `Ctrl/⌘+S`, password locks, sharing, image paste/upload and keyword highlighting all keep their existing pipelines. Non-owners stay read-only (editing and title changes disabled).
+
+### 3. Interface refresh: Ink & Paper
+
+- **Palette**: deep ink `#14202e` (top bar / sidebar) + warm paper `#faf7f1` (canvas / dialogs) + brass `#a9762c` (selection bar / avatar / focus); body `#22303c`, muted `#6b6255`; everything driven by CSS variables (new `--color-accent`, `--font-display`)
+- **Top bar**: the four buttons collapse into **one account dropdown** (avatar = first character of the nickname, name, chevron; closes on `Esc` or an outside click, `aria-expanded` kept in sync); only the language pill and the account pill remain
+- **Typography**: the display serif Fraunces is used for the wordmark, document titles, rendered h1/h2 and dialog titles; body stays Plus Jakarta Sans
+- **Details**: brass selection bar in the sidebar, paper-like toolbar and dialogs, warm shadows, warm selection/scrollbars; toasts moved below the top bar so they no longer cover the account area
+
+### 4. In-app API documentation
+
+- The account menu gains an "API Docs" entry (there is also one in the API key section of the Account dialog); the documentation opens in a dialog organised as **one tab per endpoint group** instead of one endless page
+- Six tabs: Getting started (auth / obtaining a key / read-only rules / common status codes), Document tree, Node detail, Title search, Semantic search, Auxiliary (me / users / health)
+- Every endpoint lists the method and path, request parameters (location / type / required / description), an example response with field descriptions, and **curl, Python (requests) and Java (HttpClient)** samples with one-click copy
+- The site address in the samples is filled from the current origin and the key is an obvious placeholder; status codes and read-only constraints get their own tables
+- Content lives in `web/static/api-docs.json` (Chinese + English); `api_docs.js` only renders it, so endpoint changes mean editing that one JSON file
+- Switching the interface language re-renders the documentation (tabs, parameters, descriptions and samples together)
+
+### 5. Verification and compatibility
+
+- Account flow: 90 backend checks and 33 real-browser end-to-end checks passed (rate limiting 429, CSRF 403, security headers, immediate session/key invalidation, the 8 read-only API-key cases, six documentation tabs with curl/Python/Java samples rendering)
+- Editor: 40 real-browser checks passed (Enter freeze, Backspace merge, table cells, paste rendering, isolated failures, render persistence after reload, read-only view)
+- `python scripts/check_i18n.py` passes (285 keys per language)
+- Compatibility: existing databases get the new columns and keys on startup; session login, encryption, permission filtering, locked-article exclusion and the read-only API guard are untouched
+
 ## Upgrade Notes — Nov 17, 2026: Read-only API Keys · Document Protection · Security Hardening
 
 > The goal of this upgrade is to **prepare for agent integration (ai-coach)**: let machines read the knowledge base safely, while leaving the choice of "what machines must not see" to the user.
@@ -41,6 +102,10 @@ It organizes documents as a tree, gives you Markdown editing with live preview, 
 - New `api_key` table and `X-API-Key` (or `Authorization: Bearer`) auth chain, independent from session login;
 - **Read-only enforced globally**: any `POST / PUT / DELETE` with a key is rejected with 403; writes happen only through the web UI;
 - Keys store only a sha256 hash plus a prefix; plaintext is shown once at creation; revocation and expiry supported;
+- **Every account gets a `default` key at creation** (admins included) and existing users are backfilled at startup; keys already in use (e.g. `ai-coach`) are left untouched;
+- The Account dialog shows the prefix and lets you **regenerate + copy once** (the old key dies immediately); every account — admins included — only manages its own key, and list endpoints return just `has_api_key`;
+- Plaintext can never be shown again (only the hash is stored); if you lose it, regenerate;
+- **In-app API documentation** (account menu → API Docs): one tab per endpoint, with method/path, parameters, response fields, example responses and copy-ready curl, Python (requests) and Java (HttpClient) samples; the content lives in `web/static/api-docs.json`, bilingual and following the interface language;
 - Management: `python scripts/manage_api_key.py create|list|revoke` (see "API Overview").
 
 ### 2. Document protection (context menu)
@@ -66,7 +131,7 @@ It organizes documents as a tree, gives you Markdown editing with live preview, 
 | Database | SQLite (WAL mode) + the `sqlite-vec` vector extension |
 | Encryption | `cryptography`: AES-256-GCM + RSA-2048 hybrid encryption |
 | Semantic search | `transformers` + `torch` (CPU) running a local `Qwen3-Embedding-0.6B` |
-| Front end | Vanilla JS (no framework, no build step); `marked`, `mermaid` and `katex` are vendored locally so it works offline |
+| Front end | Vanilla JS (no framework, no build step) with a hand-written block editor; `marked` / `mermaid` / `katex` / DOMPurify are vendored locally for offline use; fonts come from Google Fonts (Plus Jakarta Sans + Fraunces) |
 | Document parsing | `python-docx` (Word), `openpyxl` (Excel) |
 
 ## Features
@@ -78,17 +143,39 @@ It organizes documents as a tree, gives you Markdown editing with live preview, 
 - Ctrl+Click multi-select for batch operations
 - Unique titles between siblings
 
-### Markdown editor
-- Split view: Markdown on the left, live HTML preview on the right, with a draggable splitter
-- Snapping: drag the splitter to an edge to go full Markdown or full preview
-- Two-way scroll sync between the Markdown pane and the preview
-- Keyword highlighting: the toolbar input highlights matches in the preview in real time, with previous/next navigation
-- Tab to indent, Ctrl/⌘+S to save manually
-- Autosave: one minute after you stop typing it saves silently in the background (never while you are still typing). A green check plus a label appears on the right of the toolbar — "Saved" for manual saves, "Autosaved" for automatic ones — and fades out after 5 seconds
+### Block editor (WYSIWYG)
+
+The document is split into blocks on blank lines; each block renders independently (`marked` → KaTeX → DOMPurify → Mermaid). The title sits above and can be edited directly; the body below reads like paper:
+
+- **Click to edit**: click any paragraph or heading and it becomes an editor in place — no border, no fill, no placeholder, typography identical to the rendered text
+- **Enter freezes**: split at the caret — the left part renders immediately, the right part continues on the next line; `Shift+Enter` inserts a soft line break inside the block (for lists, code, multi-line formulas)
+- **Backspace merges**: at the line start it merges with the previous line (previous content preserved; keep pressing to delete characters); `Delete` at the end pulls the next line in; code blocks and tables are never merged (structure protection)
+- **Table cells**: click a cell and edit it in place; `Enter` saves and renders, `Tab` jumps to the next cell, blur saves automatically, `Esc` cancels — the Markdown source is updated behind the scenes and the whole table is never exposed
+- **Paste renders**: pasted Markdown immediately becomes headings/lists/tables/formulas/diagrams (split at the caret while editing, appended at the end otherwise) with a caret ready afterwards; `Ctrl/⌘+Shift+V` keeps it as source
+- **Isolated failures**: a broken block (e.g. invalid Mermaid) shows its own error and raw text; the rest of the document keeps rendering
+- **Inline title editing**: change the title bar text; Enter or blur saves and refreshes the sidebar tree
+
+Keyboard and formatting:
+
+| Action | Effect |
+|--------|--------|
+| `Enter` | Break to the next block (current content frozen and rendered) |
+| `Shift+Enter` | Soft line break inside the block |
+| `Backspace` (line start) | Merge with the previous line |
+| `Delete` (line end) | Merge the next line in |
+| `Tab` | Insert two spaces |
+| `Ctrl/⌘+B` / `Ctrl/⌘+I` | Bold / italic |
+| `Ctrl/⌘+S` | Save now |
+| `Esc` | Abandon the edit and restore the rendered block |
+| `Ctrl/⌘+Shift+V` | Paste as raw Markdown |
+
+- The toolbar still offers bold / italic / underline / strikethrough / inline code / H1-H3 / quote / lists / task list / code block / link / divider / image
+- Keyword highlighting works block by block, with previous/next navigation
+- Autosave: one minute after you stop typing it saves silently; a green check plus a label appears on the right of the toolbar ("Saved" / "Autosaved") and fades out after 5 seconds
 - A warning still appears if you leave the page with unsaved changes
-- Mermaid diagrams (v12): use a ```` ```mermaid ```` fenced block (flowchart / sequence / class / state / ER / gantt / pie / journey / gitGraph / mindmap / timeline / quadrant / sankey / xychart / requirement / architecture / block / packet / kanban, etc.) and the preview renders it as a vector diagram that respects container width, so no horizontal scrollbar
+- Mermaid diagrams (v12): use a ```` ```mermaid ```` fenced block (flowchart / sequence / class / state / ER / gantt / pie / journey / gitGraph / mindmap / timeline / quadrant / sankey / xychart / requirement / architecture / block / packet / kanban, etc.) and it renders as a vector diagram; node labels are SVG text, so they survive DOMPurify and stay visible
 - LaTeX math: inline with `$E=mc^2$`, display with `$$ \int_0^1 x^2\,dx=\frac13 $$`, rendered by KaTeX; a malformed formula falls back to plain text instead of breaking the whole block
-- Preview adapts to width: table cells wrap and images scale to the container, with no horizontal overflow
+- Long content adapts: table cells wrap and images scale to the container, with no horizontal overflow
 
 ### File import
 - Import .doc / .docx (Word), .xlsx (Excel), .txt, .md and common source files
@@ -133,13 +220,19 @@ It organizes documents as a tree, gives you Markdown editing with live preview, 
 - The choice is stored in the browser (`localStorage` + the `ops-wiki-lang` cookie) and survives refresh and restart. It is not synced per account, because the switch has to work before login
 - The backend keys its English dictionary by the Chinese source string (`services/i18n.py`), so route handlers need no changes; translation happens at the JSON boundary
 
-### Admin
-- The first registered user becomes an admin automatically; later registrations need approval
-- Admin panel: list all users (with role and registration time), approve new users, deactivate accounts
+### Accounts and user management
+- **Bootstrap**: on an empty database the first start creates `admin / 123456` automatically (the first page open shows the credentials; the hint disappears forever after the admin's first login). If an admin already exists nothing happens
+- **Forced password change**: accounts on the initial password (bootstrap admin, admin-created users, reset users) must set a new password before they can do anything else
+- **Admin panel**: list every user (role / status / registration time / last login / has API key / still on initial password), create users, edit profiles (nickname, email, admin role), reset passwords, approve, deactivate
+- Creating a user reuses the register dialog (no password field; fixed initial password `123456`, forced change at first login); the email is required and unique
+- **Admin handover**: tick "Administrator role" in the edit dialog to grant, untick to revoke; you cannot revoke yourself, and an admin without a bound email cannot be revoked (it would lock the account out)
 - Admins cannot deactivate their own account
+- Every user (admins included) gets a **read-only API key** at creation; rotate and copy it once from the Account dialog; nobody can see anyone else's key
 
 ### Interface and theme
-- Navy + white palette: professional and clean
+- **Ink & Paper design language**: deep ink `#14202e` (top bar / sidebar) + warm paper `#faf7f1` (canvas / dialogs) + brass `#a9762c` (selection bar / avatar / focus), with warm grey borders and shadows — all via CSS variables
+- **Top bar collapsed**: account actions (Account, Fix images, User Management, Log out) live in one account dropdown; the avatar shows the first character of the nickname; closes on `Esc` or an outside click and stays keyboard operable; toasts now sit below the bar
+- **Typography**: the display serif Fraunces for the wordmark, document titles, rendered h1/h2 and dialog titles; body text stays Plus Jakarta Sans
 - Text wordmark "Ops Wiki" in the header instead of a book icon
 - A single light theme; the light/dark toggle was removed
 - Icons are inline SVG throughout — no icon fonts, no emoji
@@ -256,7 +349,7 @@ python scripts/build_vectors.py --prune      # also drop vectors for deleted nod
 
 ### Run
 
-`run.sh` defaults to: **gunicorn with one worker + 8 gthreads, bound to `127.0.0.1:5100`, and a cloudflared quick tunnel started automatically**. Logs and tunnel state live in `/Users/paohe/Documents/logs/ops-wiki`.
+`run.sh` defaults to: **gunicorn with one worker + 8 gthreads, binding taken from `OPS_WIKI_HOST` (code default `127.0.0.1`), with an optional cloudflared quick tunnel**. The current cloud deployment runs with `OPS_WIKI_HOST=0.0.0.0` and `OPS_WIKI_TUNNEL=0` (direct access from home). Logs and tunnel state live in the project's `logs/` directory (the author's machine uses `/Users/paohe/Documents/logs/ops-wiki`).
 
 ```bash
 # First deployment: generate local secrets; TOTP is optional (remove OPS_WIKI_TOTP_SECRET if unused)
@@ -275,10 +368,14 @@ python scripts/init_security_env.py --account your@email
 - Public registration is closed by default. Add users or reset passwords locally:
 
 ```bash
-python scripts/manage_users.py list
-python scripts/manage_users.py create --email user@example.com --nickname Name --admin
+python scripts/manage_users.py list                    # RESET (still on initial password) / last login
+python scripts/manage_users.py create --email user@example.com --nickname Name [--admin]
 python scripts/manage_users.py passwd --email user@example.com
+python scripts/manage_users.py passwd --email admin    # recover the bootstrap admin before it binds an email
 ```
+
+- `create` also provisions an API key; `passwd` forces another change at the next login
+- The web UI now covers create / change / reset / admin handover; the CLI stays as the **initialisation and recovery path**
 
 - Disable the tunnel with `OPS_WIKI_TUNNEL=0` in `.env`; use `OPS_WIKI_MODE=dev ./run.sh start` for local debug.
 - Do not bind `0.0.0.0`; the only public entry point should be cloudflared.
@@ -323,23 +420,29 @@ ops-wiki/
 ├── requirements.txt        # dependencies (gunicorn included)
 ├── scripts/
 │   ├── build_vectors.py    # vector index: decrypt -> chunk -> CPU encode -> write to sqlite-vec
-│   └── check_i18n.py       # i18n consistency check (stray Chinese / key parity / backend coverage)
+│   ├── check_i18n.py       # i18n consistency check (stray Chinese / key parity / backend coverage)
+│   ├── manage_users.py     # user CLI: list / create (with API key) / password (supports the admin alias)
+│   ├── manage_api_key.py   # read-only API keys: create / list / revoke
+│   └── init_security_env.py# generate .env (SECRET_KEY etc.)
 ├── src/
 │   └── ops_wiki/           # backend package (four sub-packages by purpose)
 │       ├── core/           # app wiring and configuration
-│       │   ├── app.py          # app factory: blueprints, image route, sqlite-vec loading, schema setup
+│       │   ├── app.py          # app factory: blueprints, image route, sqlite-vec, schema setup, admin bootstrap
 │       │   ├── config.py       # config: SECRET_KEY, database, mail, image dir, embedding options
 │       │   └── extensions.py   # shared extension instances: db, login_manager
 │       ├── models/         # data models
-│       │   └── models.py       # User, Node, NodePermission
+│       │   └── models.py       # User, Node, NodePermission, ApiKey
 │       ├── routes/         # blueprints
-│       │   ├── auth.py         # auth: register / login / logout / session (RSA key generation)
+│       │   ├── auth.py         # auth: login (email / admin alias), change password, profile, self-service API key
 │       │   ├── views.py        # main API: node CRUD, tree, search (title/semantic), import, share, transfer, upload
-│       │   └── admin.py        # admin: approve, deactivate, list users
+│       │   └── admin.py        # admin: list / create / edit (incl. admin role) / reset password / approve / deactivate
 │       └── services/       # security, retrieval and cross-cutting helpers
 │           ├── crypto.py       # AES-256-GCM + RSA-2048 hybrid encryption
 │           ├── decorators.py   # admin-only route decorator
 │           ├── email_utils.py  # email notification (logs instead when SMTP is absent)
+│           ├── api_key.py      # API keys: generate / verify / auth + per-user default key and rotation
+│           ├── users.py        # shared provisioning: initial password, RSA pair, forced-change flag, API key
+│           ├── security.py     # TOTP, sliding-window limits, same-origin checks, password strength
 │           ├── embedding.py    # local Qwen3-Embedding (CPU) lazy loading and encoding
 │           ├── chunker.py      # article chunking (title + body, with overlap)
 │           ├── vector_store.py # sqlite-vec schema and KNN search
@@ -369,9 +472,10 @@ Business tables (defined with SQLAlchemy, created automatically on startup):
 
 | Table | Purpose |
 |-------|---------|
-| `user` | Accounts: email, password hash, nickname, active/admin flags, RSA key pair |
+| `user` | Accounts: email, password hash, nickname, active/admin flags, RSA key pair, `must_change_password`, `last_login_at` |
 | `node` | Tree nodes: title, content (ciphertext for articles), type, parent, ordering, lock fields |
 | `node_permission` | Grant/revoke records (`is_active` distinguishes a grant from a revoke) |
+| `api_key` | Read-only API keys: sha256 hash, prefix, status, expiry / last-used time (plaintext only at generation) |
 
 Semantic search tables (created automatically; populated by the script or the async worker):
 
@@ -382,7 +486,12 @@ Semantic search tables (created automatically; populated by the script or the as
 | `vec_index_state` | Per-node index state: content fingerprint `source_hash`, chunk count, model tag |
 | `vec_meta` | Index metadata: model name, dimension, build time |
 
-Two compatibility steps also run at startup: `_migrate_schema()` adds `node.is_locked` / `node.lock_password_hash` to older databases, and `_init_vector_schema()` idempotently creates the vector tables. Every SQLite connection loads the `sqlite-vec` extension automatically.
+Four compatibility steps also run at startup (all idempotent):
+
+1. `_migrate_schema()` adds `node.is_locked` / `node.lock_password_hash` / `node.api_hidden` and `user.must_change_password` / `user.last_login_at` to older databases;
+2. `_bootstrap_admin()` creates `admin / 123456` when **no admin exists** (empty email, so it can only log in via the alias) and backfills a default read-only API key for **every** user;
+3. `_init_vector_schema()` idempotently creates the vector tables;
+4. every SQLite connection loads the `sqlite-vec` extension automatically.
 
 ## API Overview
 
@@ -392,11 +501,15 @@ All endpoints are JSON APIs under `/api`. Error and status messages switch betwe
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/config` | Public login config: `registration_enabled` / `totp_required` |
-| POST | `/register` | Register; **closed by default**. When temporarily enabled, the first user on an empty DB must supply `setup_token`; new passwords must be at least 12 chars |
-| POST | `/login` | Log in (password + optional TOTP; IP 20 failures/5min, email 10/15min) |
+| GET | `/config` | Public login config: `registration_enabled`, `totp_required`; additionally returns `bootstrap{show,username,password}` only while the admin has never logged in and still uses the initial password |
+| POST | `/register` | Public registration; **closed by default**. When temporarily enabled, the first user on an empty DB must supply `setup_token`; new passwords must be at least 12 chars. The web "New user" flow uses `/api/admin/users` instead |
+| POST | `/login` | Log in: identifier is an email (case-insensitive) or the `admin` alias (only for an admin without a bound email); password + optional TOTP; records `last_login_at`; IP 20 failures/5min, account 10/15min |
 | POST | `/logout` | Log out |
-| GET | `/me` | Current user |
+| GET | `/me` | Current user (includes `must_change_password`, which drives the forced-change dialog) |
+| POST | `/change-password` | Change your own password: verifies the current one; the new one must be ≥12 chars and differ from the initial password / current password / account name; 10 failures/15min |
+| PUT | `/profile` | Update your own nickname (email changes happen in admin user management only) |
+| GET | `/api-key` | Metadata of your own API key (prefix, created, last used) — **never the plaintext** |
+| POST | `/api-key/regenerate` | Rotate your default API key: the old one is revoked immediately, the new plaintext is returned once; 5 rotations/hour |
 
 ### Documents `/api`
 
@@ -431,9 +544,12 @@ All endpoints are JSON APIs under `/api`. Error and status messages switch betwe
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/users` | All users (role, status, registration time) |
+| GET | `/users` | All users (role, status, registration time, last login, `must_change_password`, `has_api_key`; **no key material**) |
+| POST | `/users` | Create a user: email required and unique, nickname defaults to the email prefix, initial password `123456`, forced change at first login, API key provisioned |
+| PUT | `/users/:id` | Edit nickname / email (bound emails cannot be cleared but can be rebound) / admin role (`is_admin`; cannot revoke yourself, an admin without a bound email cannot be revoked) |
+| POST | `/users/:id/reset-password` | Reset to `123456` and force a change at next login (not for yourself) |
 | POST | `/users/:id/approve` | Approve and activate a user |
-| POST | `/users/:id/deactivate` | Deactivate a user (cannot deactivate yourself) |
+| POST | `/users/:id/deactivate` | Deactivate a user (cannot deactivate yourself; sessions and API keys stop working immediately) |
 
 ### Pages and static files
 
@@ -497,13 +613,21 @@ It also scans JS template literals: if `I18n.t()` appears in the **literal-text*
 - Chunk text is stored in plaintext in `node_chunk` so the UI can show matching snippets. If that matters to you, store vectors only and decrypt at query time instead.
 - Notification emails are written in the **sharer's current interface language**, not the recipient's.
 - The database, images, and logs are all covered by `.gitignore` and never committed. `_ASSET_ROOT` is an absolute path from the author's machine — change it when deploying elsewhere.
+- The editor splits on **blank lines** (blank lines inside fenced code and standalone `$$` math are preserved); consecutive blank lines collapse to one when saved.
+- Backspace merging does not apply to code blocks or tables (joining would corrupt them); at the start of the following block it simply does nothing.
+- Pasted Markdown renders immediately; use `Ctrl/⌘+Shift+V` if you need the raw source instead.
+- Undo works per block (each block is its own editor); there is no document-wide undo history.
+- API key plaintext appears only once (only the sha256 hash is stored); losing it means regenerating. Old keys can still be revoked with the CLI.
+- The bootstrap admin is the only account allowed an empty email: it logs in via the `admin` alias until an email is bound, then email-only; while unbound its admin role cannot be revoked (that would lock it out).
+- `123456` is just a bootstrap value: change it to a new password of 12+ characters that differs from the initial password, the current one and the account name.
 
 ## Public-access security model (quick tunnel)
 
 Public access = **cloudflared quick tunnel + application hardening**:
 
-- The app binds to `127.0.0.1:5100`; gunicorn uses one worker with 8 gthreads; `ProxyFix` consumes cloudflared's `X-Forwarded-Proto/Host/For`.
-- Login: password + optional TOTP; **TOTP is currently disabled** in this deployment. IP 20 failures/5 min, email 10 failures/15 min; unknown emails still run a dummy scrypt to reduce timing enumeration.
+- The bind address comes from `OPS_WIKI_HOST`: **the current cloud deployment uses `0.0.0.0:5100`** so the owner can reach it from home (`OPS_WIKI_TUNNEL=0`); gunicorn uses one worker with 8 gthreads and `ProxyFix` consumes the `X-Forwarded-Proto/Host/For` headers. Perimeter security relies on the cloud security group / strong passwords / an optional HTTPS reverse proxy — **do not change it back to loopback or toggle the tunnel without asking**.
+- Login: password + optional TOTP; **TOTP is currently disabled** in this deployment. IP 20 failures/5 min, account 10 failures/15 min; unknown accounts still run a dummy scrypt to reduce timing enumeration.
+- Account baseline (Dec 2026): while an account is on the initial password (bootstrapped admin / admin-created / reset), **every non-GET request except change-password / logout / re-login returns 403** — the forced change is enforced server-side, not just by a dialog. Password changes need the current password and are rate limited; a bound email can never be unbound (only rebound), and binding an email permanently disables the `admin` alias.
 - Sessions: `HttpOnly`, `Secure`, `SameSite=Lax`, 12-hour expiry; deactivated accounts lose live sessions immediately.
 - Public registration is off; bootstrapping an empty DB requires a local `OPS_WIKI_SETUP_TOKEN` (normal deployments use `manage_users.py create`).
 - Every non-GET request checks same-origin `Origin`/`Referer` (non-browser clients without either header are allowed and still authenticated by session/API key).

@@ -128,6 +128,7 @@ EN = {
     '密码至少6位': 'Password must be at least 6 characters',
     '该邮箱已被注册': 'This email is already registered',
     '邮箱或密码错误': 'Incorrect email or password',
+    '账号或密码错误': 'Incorrect account or password',
     '账户待审批，请联系管理员': 'Your account is pending approval; please contact an administrator',
     '注册成功': 'Registered successfully',
     '已登出': 'Logged out',
@@ -135,6 +136,25 @@ EN = {
     '不能停用自己的账户': 'You cannot deactivate your own account',
     '用户已激活': 'User activated',
     '用户已停用': 'User deactivated',
+    # 账号自助 / 改密 / API Key（账号管理闭环）
+    # Account self-service: password change and API keys
+    '当前密码不正确': 'Current password is incorrect',
+    '新密码不能与初始密码相同': 'The new password cannot be the default password',
+    '新密码不能与当前密码相同': 'The new password must differ from the current one',
+    '新密码不能与账号或邮箱相同': 'The new password cannot match your account or email',
+    '密码已更新': 'Password updated',
+    '昵称过长': 'Nickname is too long',
+    '已保存': 'Changes saved',
+    '管理员账号不提供 API Key': 'API keys are not available for the administrator account',
+    # 用户管理 / User management
+    '用户已创建': 'User created',
+    '邮箱绑定后不能解绑': 'A bound email cannot be unbound',
+    '不能重置自己的密码': 'You cannot reset your own password',
+    '密码已重置': 'Password reset',
+    '请先修改初始密码': 'Change the initial password first',
+    '不能取消自己的管理员权限': 'You cannot revoke your own admin role',
+    '该账号未绑定邮箱，取消管理员后将无法登录':
+        'This account has no email bound; revoking its admin role would lock it out',
     # 语义检索 / Semantic search
     '语义检索不可用：缺少 embedding 依赖或模型文件': 'Semantic search unavailable: missing embedding dependencies or model files',
     '语义检索初始化失败，请查看服务日志': 'Semantic search failed to initialize; check the service logs',

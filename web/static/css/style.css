@@ -1402,6 +1402,13 @@ body {
   max-width: calc(100vw - var(--space-8) * 2);
 }
 
+/* 用户管理面板需要更宽：8 列（含最后登录与操作）不折行 */
+/* The user-management panel needs more width for its 8 nowrap columns */
+.modal-xwide {
+  width: 1010px;
+  max-width: calc(100vw - var(--space-8) * 2);
+}
+
 .modal-header {
   display: flex;
   justify-content: space-between;
@@ -1595,16 +1602,35 @@ body {
 
 #admin-user-list table {
   width: 100%;
+  /* 窄屏时靠容器横向滚动，正常宽度下 6 列可完整展示 */
+  /* The container scrolls on narrow screens; six columns fit at full width */
+  min-width: 860px;
   border-collapse: collapse;
   font-size: var(--font-size-sm);
 }
 
 #admin-user-list th,
 #admin-user-list td {
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3) var(--space-4);
   text-align: left;
   border-bottom: 1px solid var(--color-border-light);
   font-size: var(--font-size-sm);
+  /* 角色/状态/按钮不折行，避免竖排挤压 */
+  /* Keep roles, statuses and buttons on a single line */
+  white-space: nowrap;
+}
+
+/* 用户列：邮箱在上一行，昵称 + ID 在下一行 */
+/* User cell: email on the first line, nickname + id on the second */
+#admin-user-list .user-cell-email {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-body);
+}
+
+#admin-user-list .user-cell-name {
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
 }
 
 #admin-user-list th {
@@ -1680,6 +1706,7 @@ body {
   color: var(--color-text-primary);
   border: none;
   padding: var(--space-2) var(--space-5);
+  margin-right: var(--space-2);
   border-radius: var(--radius-sm);
   cursor: pointer;
   font-family: var(--font-family);
@@ -1697,6 +1724,7 @@ body {
   color: var(--color-text-primary);
   border: none;
   padding: var(--space-2) var(--space-5);
+  margin-right: var(--space-2);
   border-radius: var(--radius-sm);
   cursor: pointer;
   font-family: var(--font-family);
@@ -1707,6 +1735,34 @@ body {
 
 #admin-user-list .btn-deactivate:hover {
   background: var(--color-danger-hover);
+}
+
+/* 管理面板：编辑 / 重置密码按钮 */
+#admin-user-list .btn-edit,
+#admin-user-list .btn-reset-pwd {
+  background: var(--color-bg-hover-btn);
+  color: var(--color-text-body);
+  border: 1px solid var(--color-border);
+  padding: var(--space-2) var(--space-5);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-family: var(--font-family);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  margin-right: var(--space-2);
+  transition: all var(--transition-fast);
+}
+
+#admin-user-list .btn-edit:hover {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+#admin-user-list .btn-reset-pwd:hover {
+  background: rgba(194, 132, 26, 0.12);
+  color: var(--color-warning);
+  border-color: var(--color-warning);
 }
 
 /* --------------------------------------------------------------------------
@@ -2036,6 +2092,11 @@ mark.mark-current {
     max-width: var(--modal-width-wide);
   }
 
+  .modal-xwide {
+    width: calc(100vw - var(--space-4) * 2);
+    max-width: 1010px;
+  }
+
   #split-editor {
     flex-direction: column;
   }
@@ -2242,5 +2303,852 @@ button:disabled {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ============================================================
+   账号管理闭环 / Account management
+   引导提示、强制改密、个人资料（API Key）、用户管理扩展
+   ============================================================ */
+
+/* 用户管理：顶部工具栏（新建用户）
+   右内边距与表格单元格一致，保证按钮与列表右边缘对齐；底部留白与列表隔开 */
+/* User-management toolbar: the right inset matches the table cells so the
+   button aligns with the list edge, with breathing room above the table */
+.admin-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+/* 注册/新建用户弹窗左上角关闭按钮（与右上角语言切换错开） */
+/* Close button in the top-left corner of the register dialog */
+.modal > .btn-close.modal-close-corner {
+  position: absolute;
+  top: var(--space-4);
+  left: var(--space-4);
+  z-index: 2;
+}
+
+/* 管理员“新建用户”模式下不需要“已有账号？/取消”那一行（用左上角 × 取消） */
+/* Hide the “Already have an account?” row in admin-create mode; the × cancels */
+#register-modal.admin-mode .auth-switch {
+  display: none !important;
+}
+
+/* 账号设置：修改密码按钮右对齐 */
+/* Profile dialog: right-align the update-password button */
+#profile-overlay #btn-pwd-save {
+  display: block;
+  margin-left: auto;
+  margin-top: var(--space-2);
+}
+
+/* “初始密码”徽标 */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  margin-left: var(--space-2);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+}
+.badge-warn {
+  background: rgba(194, 132, 26, 0.14);
+  color: var(--color-warning);
+}
+
+/* 列表中的弱化文本（从未登录等） */
+.dim-text {
+  color: var(--color-text-placeholder);
+  font-size: var(--font-size-xs);
+}
+
+/* 引导管理员提示：账密展示框 */
+.cred-box {
+  display: flex;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+.cred-box code {
+  flex: 1;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-bg-hover-btn);
+  border: 1px solid var(--color-border);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-body);
+  text-align: center;
+  user-select: all;
+}
+
+/* 强调类提示（引导警告 / 仅显示一次） */
+.dialog-hint--warn {
+  color: var(--color-warning);
+  font-weight: var(--font-weight-medium);
+}
+
+/* 个人资料弹窗 */
+.profile-section {
+  margin-bottom: var(--space-5);
+}
+.profile-section.profile-divider {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border);
+}
+.profile-label {
+  display: block;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin-bottom: var(--space-2);
+}
+.profile-value {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-body);
+  padding: var(--space-2) 0;
+  margin-bottom: var(--space-4);
+  word-break: break-all;
+}
+.profile-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: stretch;
+}
+.profile-row .profile-input {
+  flex: 1;
+}
+
+/* API Key：前缀行与明文展示行 */
+.key-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+.key-prefix {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-body);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.key-plain {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-bg-hover-btn);
+  border: 1px solid var(--color-border);
+  font-size: var(--font-size-xs);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--color-text-body);
+  word-break: break-all;
+  user-select: all;
+}
+
+/* ============================================================
+   编辑器 2.0：上方标题 + 分块编辑区（块内所见即所得）
+   Editor 2.0: title bar on top, block-based WYSIWYG editing below
+   ============================================================ */
+
+/* 上下布局（覆盖旧版左右分栏） */
+/* Vertical layout, replacing the old side-by-side panes */
+#split-editor {
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ── 标题栏 ── */
+#doc-title-bar {
+  flex-shrink: 0;
+  padding: var(--space-6) var(--space-8) var(--space-3);
+  border-bottom: 1px dashed var(--color-border);
+}
+
+.doc-title-input {
+  display: block;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: var(--font-family);
+  font-size: 26px;
+  font-weight: var(--font-weight-bold);
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  color: var(--color-text-body);
+}
+
+.doc-title-input::placeholder {
+  color: var(--color-text-placeholder);
+  font-weight: var(--font-weight-semibold);
+}
+
+.doc-title-input:disabled {
+  color: var(--color-text-body);
+  cursor: default;
+}
+
+/* ── 块编辑区（滚动容器复用原预览容器） ── */
+/* ── The block stack scroller (reuses the old preview container) ── */
+.block-stack {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-6) var(--space-8) 32vh;
+}
+
+.block-list {
+  max-width: 880px;
+  margin: 0 auto;
+}
+
+/* 白纸式编辑：块本身与编辑框都不显示边框 / 底色 / 提示文案，
+   编辑态与渲染态的字体、字号、行高、上下间距完全一致，切换时不跳动。
+   Blank-page editing: no borders, fills or hints; the editing metrics match
+   the rendered text exactly so switching modes never shifts the layout. */
+.doc-block {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  cursor: text;
+}
+
+.block-list.is-readonly .doc-block {
+  cursor: default;
+}
+
+.doc-block.is-editing {
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+
+/* 块内编辑框：与正文同字体同字号同行高，只留下一个闪烁光标 */
+/* The in-block textarea matches the body typography; only a caret shows */
+.block-source {
+  display: block;
+  width: 100%;
+  min-height: 1.75em;
+  /* 与 #html-preview p 的 0.7em 上下间距对齐，避免切换时跳动 */
+  /* Match the 0.7em paragraph margins so mode switching does not jump */
+  margin: 0.7em 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  font: inherit;
+  line-height: 1.75;
+  color: var(--color-text-body);
+  caret-color: var(--color-primary);
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 编辑框聚焦时不显示焦点环：白纸上只有闪烁光标
+   No focus ring on the inline textarea; the caret is the only affordance */
+.block-source:focus,
+.block-source:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* 表格单元格就地编辑：不展开整表源码，只在该格内出现输入框 */
+/* In-place table cell editing: no raw-table source, just an input in the cell */
+.doc-block th.is-editing-cell,
+.doc-block td.is-editing-cell {
+  background: rgba(29, 58, 99, 0.06);
+}
+
+.cell-input {
+  width: 100%;
+  min-width: 40px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  caret-color: var(--color-primary);
+}
+
+.cell-input:focus,
+.cell-input:focus-visible {
+  box-shadow: none;
+}
+
+/* ==========================================================================
+   2026-12 设计刷新：Ink & Paper（墨蓝 · 暖纸 · 黄铜）
+   Editorial refresh: deep ink chrome, warm paper canvas, brass accent.
+   ========================================================================== */
+
+:root {
+  /* 主色：墨蓝（顶栏/侧栏/主按钮） / Primary ink */
+  --color-primary: #14202e;
+  --color-primary-hover: #24384f;
+  --color-primary-dark: #0d151f;
+  --color-primary-subtle: #efe7d8;
+  /* 强调色：黄铜 / Brass accent */
+  --color-accent: #a9762c;
+  --color-accent-hover: #8a5f22;
+  --color-accent-subtle: #f4ead9;
+  --color-success: #2f7d5c;
+  --color-success-hover: #266749;
+  --color-danger: #a8433a;
+  --color-danger-hover: #8e372f;
+  --color-danger-subtle: #f8e8e4;
+  --color-warning: #9a671f;
+
+  /* 中性：暖纸底 / Warm paper neutrals */
+  --color-bg-page: #faf7f1;
+  --color-bg-sidebar: #14202e;
+  --color-bg-sidebar-hover: #1f2e41;
+  --color-bg-sidebar-selected: #263a50;
+  --color-bg-toolbar: #fdfbf6;
+  --color-bg-hover-row: #f3ece0;
+  --color-bg-hover-btn: #f5f0e5;
+  --color-bg-selected: #efe7d8;
+  --color-bg-overlay: rgba(13, 21, 31, 0.58);
+  --color-border: #e4dccd;
+  --color-border-light: #efe9dc;
+  --color-border-input: #cfc5b3;
+  --color-text-sidebar: #ded7c9;
+  --color-text-sidebar-muted: #93a0ae;
+  --color-text-sidebar-active: #fbf8f2;
+  --color-text-primary: #ffffff;
+  --color-text-body: #22303c;
+  --color-text-muted: #6b6255;
+  --color-text-placeholder: #a89e8c;
+  --color-text-placeholder-light: #93a0ae;
+  --color-highlight-bg: #f6e3b0;
+  --color-admin-header-bg: #f5f0e5;
+
+  /* 字体：衬线展示字（品牌 / 标题） + 无衬线正文 */
+  --font-display: 'Fraunces', 'Georgia', 'Times New Roman', serif;
+
+  --shadow-sm: 0 1px 2px rgba(50, 40, 25, 0.06);
+  --shadow-md: 0 6px 16px -8px rgba(50, 40, 25, 0.18), 0 2px 5px -2px rgba(50, 40, 25, 0.08);
+  --shadow-lg: 0 18px 40px -18px rgba(40, 32, 20, 0.28), 0 6px 14px -8px rgba(40, 32, 20, 0.12);
+  --shadow-modal: 0 30px 60px -24px rgba(28, 22, 12, 0.35);
+  --shadow-context: 0 14px 30px -10px rgba(40, 32, 20, 0.22), 0 4px 10px -6px rgba(40, 32, 20, 0.14);
+  --focus-ring: 0 0 0 2px rgba(169, 118, 44, 0.4);
+}
+
+/* ── 顶栏：平面墨色 + 细描边，去掉旧渐变 ── */
+#topbar {
+  background: var(--color-bg-sidebar);
+  background-image: none;
+  box-shadow: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0 var(--space-7);
+}
+
+.brand {
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  gap: 7px;
+}
+
+.brand-wiki {
+  color: #d3a466;
+  font-weight: 500;
+}
+
+/* ── 语言胶囊在墨色顶栏上的观感 ── */
+.lang-switch--dark {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.lang-switch--dark .lang-switch-thumb {
+  background: #f4ead9;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.lang-switch--dark button {
+  color: rgba(244, 234, 217, 0.62);
+}
+
+.lang-switch--dark button.active {
+  color: #1b1409;
+}
+
+/* ── 账号下拉 / Account dropdown ── */
+.topbar-right {
+  gap: var(--space-3);
+}
+
+.user-menu {
+  position: relative;
+}
+
+.user-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px 0 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4ead9;
+  font-family: var(--font-family);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.user-menu-trigger:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.user-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #c79a58;
+  color: #1c1408;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.user-menu-trigger .user-info {
+  margin-right: 0;
+  opacity: 0.92;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-chevron {
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.user-menu-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 196px;
+  display: none;
+  padding: 6px;
+  background: #fffdf8;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
+  z-index: 1200;
+}
+
+.user-menu-pop.is-open {
+  display: block;
+  animation: menuIn 0.14s var(--ease-smooth, ease);
+}
+
+@keyframes menuIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #2b2116;
+  font-family: var(--font-family);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.13s ease, color 0.13s ease;
+}
+
+.menu-item:hover {
+  background: #f4ecdf;
+}
+
+.menu-item--danger {
+  color: var(--color-danger);
+}
+
+.menu-item--danger:hover {
+  background: var(--color-danger-subtle);
+}
+
+.menu-divider {
+  height: 1px;
+  margin: 6px 6px;
+  background: var(--color-border-light);
+}
+
+/* ── 侧栏：选中行改黄铜指示条 ── */
+.sidebar-tree .tree-item.active > .tree-item-content,
+#tree-container .tree-item.active > .tree-item-content {
+  box-shadow: inset 2px 0 0 0 var(--color-accent);
+}
+
+#sidebar {
+  border-right: 1px solid rgba(0, 0, 0, 0.28);
+}
+
+/* ── 工具栏：纸面 + 细线 ── */
+#toolbar {
+  background: var(--color-bg-toolbar);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+/* ── 编辑区：标题用衬线展示字，去掉虚线 ── */
+#doc-title-bar {
+  border-bottom: 1px solid var(--color-border-light);
+  padding: var(--space-7) var(--space-8) var(--space-4);
+}
+
+.doc-title-input {
+  font-family: var(--font-display);
+  font-size: 31px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+
+/* 正文内的标题也使用展示字，形成编辑风排版 */
+#html-preview h1,
+#html-preview h2 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* ── 弹窗/登录面：纸面质感 ── */
+.modal {
+  background: #fffdf8;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+}
+
+.modal h2,
+.modal-header h2,
+.modal-header h3 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.auth-brand {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--color-primary);
+}
+
+.auth-brand-sub {
+  color: #a98f63;
+  font-weight: 500;
+}
+
+/* Toast 落在顶栏下方，避免盖住账号区 */
+/* Keep toasts below the top bar so they never cover the account area */
+.toast {
+  top: calc(var(--topbar-height) + 12px);
+}
+
+/* ── 选区与滚动条呼应黄铜色 ── */
+::selection {
+  background: rgba(169, 118, 44, 0.22);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(100, 88, 66, 0.32);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 88, 66, 0.5);
+}
+
+* {
+  scrollbar-color: rgba(100, 88, 66, 0.32) transparent;
+}
+
+/* ============================================================
+   内置 API 使用说明 / In-app API documentation
+   ============================================================ */
+
+.modal.modal-docs {
+  width: 1080px;
+  max-width: calc(100vw - var(--space-8) * 2);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-6) var(--space-6) 0;
+}
+
+#api-docs-modal .modal-header {
+  flex-shrink: 0;
+  margin-bottom: var(--space-4);
+}
+
+.api-docs-tabs {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.api-doc-tab {
+  appearance: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  padding: 9px 14px;
+  font-family: var(--font-family);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.api-doc-tab:hover {
+  color: var(--color-text-body);
+  background: var(--color-bg-hover-row);
+  border-radius: 6px 6px 0 0;
+}
+
+.api-doc-tab.is-active {
+  color: var(--color-accent);
+  border-bottom-color: var(--color-accent);
+  font-weight: var(--font-weight-semibold);
+}
+
+.api-doc-tab:focus-visible {
+  box-shadow: var(--focus-ring);
+  border-radius: 6px 6px 0 0;
+}
+
+.api-docs-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--space-5) 2px var(--space-7);
+}
+
+.api-docs-p {
+  font-size: var(--font-size-sm);
+  line-height: 1.7;
+  color: var(--color-text-body);
+  margin-bottom: var(--space-3);
+  white-space: pre-line;
+}
+
+.api-docs-note {
+  font-size: var(--font-size-sm);
+  line-height: 1.7;
+  color: var(--color-text-muted);
+  background: var(--color-accent-subtle);
+  border-left: 3px solid var(--color-accent);
+  border-radius: 0 8px 8px 0;
+  padding: var(--space-3) var(--space-4);
+  margin: var(--space-3) 0 var(--space-4);
+}
+
+.api-docs-hint {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  margin-top: var(--space-2);
+}
+
+.api-docs-placeholder {
+  padding: var(--space-7) 0;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.api-endpoint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: var(--space-4) 0 0;
+}
+
+.api-method {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #1c1408;
+  background: #c79a58;
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+
+.api-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-body);
+}
+
+.api-endpoint-summary {
+  color: var(--color-text-muted);
+  margin-top: 6px;
+}
+
+.api-docs-subtitle {
+  font-size: var(--font-size-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-text-muted);
+  margin: var(--space-5) 0 var(--space-2);
+}
+
+.api-kv {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+}
+
+.api-kv li {
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--color-border-light);
+}
+
+.api-kv-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--font-size-xs);
+  background: var(--color-bg-hover-btn);
+  border-radius: 4px;
+  padding: 2px 6px;
+  color: var(--color-text-body);
+}
+
+.api-kv-required {
+  color: var(--color-accent);
+  font-weight: 700;
+  margin-left: 2px;
+}
+
+.api-kv-meta {
+  margin-left: 8px;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.api-kv-desc {
+  margin-top: 4px;
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  color: var(--color-text-muted);
+}
+
+.api-code-block {
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: var(--space-3);
+  background: #171310;
+}
+
+.api-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.api-code-lang {
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #cbbfa8;
+}
+
+.api-copy-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: transparent;
+  color: #e6dcc7;
+  font-family: var(--font-family);
+  font-size: 11px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.api-copy-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.api-code {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+
+.api-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #f2e9d8;
+  white-space: pre;
+}
+
+.api-samples {
+  display: grid;
+  gap: var(--space-3);
+}
+
+@media (max-width: 768px) {
+  .modal.modal-docs {
+    width: calc(100vw - 24px);
+    padding: var(--space-4) var(--space-4) 0;
+  }
+
+  .api-code code {
+    font-size: 11.5px;
+  }
+}
+
+/* 单块渲染失败：只破坏这一块，原始 Markdown 一并给出便于修复 */
+/* A failed block only breaks itself and shows its raw Markdown */
+.block-error {
+  border-left: 3px solid var(--color-danger);
+  background: var(--color-danger-subtle);
+  border-radius: 0 8px 8px 0;
+  padding: var(--space-2) var(--space-4);
+}
+
+.block-error p {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--color-danger);
+}
+
+.block-error pre {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 

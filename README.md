@@ -4,7 +4,7 @@
 
 一个基于 Flask 的轻量级团队 Wiki，单页应用架构，开箱即用。
 
-树形结构组织文档，Markdown 编辑 + 实时预览，文章内容全程加密，分享给谁谁才能看，还带一套跑在本地 CPU 上的语义检索。不用部署复杂的 Wiki 系统，一个人能用，一整个团队也能用。
+树形结构组织文档，**块级所见即所得编辑**（直接写、回车即渲染，不用整天对着 Markdown 源码），文章内容全程加密，分享给谁谁才能看，还带一套跑在本地 CPU 上的语义检索，以及按用户发放、可自助轮换的只读 API Key。不用部署复杂的 Wiki 系统，一个人能用，一整个团队也能用。
 
 ---
 
@@ -24,6 +24,67 @@
 > 如果需要固定域名和边缘身份验证，建议升级为 **命名隧道 + Cloudflare Access**，或改用 Tailscale/VPN。快速隧道地址每次重启都会变化；任何公网暴露都不存在“绝对安全”，请自行评估并承担风险。
 
 ---
+
+## 2026-12-10 升级：账号体系闭环 · 编辑器 2.0 · 界面改版
+
+> 这次升级解决三件长期别扭的事：**用户管理没有闭环**（建号/改密/换绑/交接全靠命令行）、**编辑体验偏"程序员向"**（左边源码右边预览，表格一改就露出整段 Markdown）、**界面缺乏设计感**（右上角堆了四个按钮）。
+> 三条原则没变：内容加密、权限隔离、API 只读。
+
+### 1. 账号体系闭环（多用户可用）
+
+| 能力 | 旧版 | 新版 |
+|------|------|------|
+| 首次部署 | 空库要 `SETUP_TOKEN` + 命令行建号 | **自动建表 + 自动引导管理员**；管理员不存在时创建 `admin / 123456`，页面首次打开时弹窗提示，管理员首次登录后提示永久消失 |
+| 新建用户 | 仅本机 `manage_users.py create` | 管理面板「新建用户」（**复用注册弹窗**，不用设密码，统一初始密码 123456），建号即预置 API Key |
+| 首次登录 | 无强制 | **强制改密**：初始密码账号登录后必须先设新密码（≥12 位，且不得等于 123456 / 当前密码 / 账号），改完才能用 |
+| 登录标识 | 仅邮箱 | 邮箱（大小写不敏感）或 `admin` 别名；**管理员绑定邮箱后别名自动失效**，与其他账号一样只能邮箱登录 |
+| 邮箱 | 可空、无约束 | 邮箱即登录名；**绑定后不可解绑**（管理员可换绑），界面/接口双重拦截 |
+| 改密 / 重置 | 仅本机 CLI | 账号弹窗自助改密；管理员可重置任意用户密码为 123456（**重置后同样强制改密**，不能重置自己） |
+| 管理员交接 | 无 | 编辑用户弹窗勾选/取消「管理员权限」；**不能取消自己**，未绑定邮箱的管理员也不能被取消（否则该账号将无法登录） |
+| API Key | 只能 CLI 发放 | 建号自动预置；用户在「账号」里看前缀、**重新生成并一次性复制**；管理员同样可管理自己的 Key；**任何接口都不会返回别人的 Key** |
+
+配套安全：初始密码账号除「改密 / 登出 / 重新登录」外的**所有写请求后端直接 403**（防止脚本拿默认密码绕过前端强制改密）；改密、Key 轮换均有限流；邮箱、Key 明文不落日志。
+
+**数据库迁移**：启动时自动补 `user.must_change_password`、`user.last_login_at` 两列，并为存量用户补齐默认 API Key，全部幂等。
+
+### 2. 编辑器 2.0：分块所见即所得
+
+| 维度 | 旧版（分屏） | 新版（块编辑） |
+|------|--------------|----------------|
+| 布局 | 左 Markdown / 右 HTML 双栏 + 拖拽分隔条 | **上方标题、下方编辑区**；Markdown 源码区不再展示（仅作为隐藏存储格式） |
+| 渲染粒度 | 每次输入重渲染整页 | **逐块渲染**：一块出错只坏这一块（显示局部错误 + 原始文本），其余照常 |
+| 编辑方式 | 在源码里改 | 点击任意块就地变成编辑框（无边框、无底色、无占位文字，字体行高与正文一致，像在纸上直接写） |
+| 回车 | 只换行 | **回车 = 换行并固化当前内容**（在光标处切分：左半立即渲染，右半继续写）；`Shift+回车` 块内软换行 |
+| 退格 | 到行首就停住 | **行首退格 = 与上一行合并**（保留上一行内容，可继续逐字删）；行尾 `Delete` 反向并入下一行；代码块/表格不做合并保护结构 |
+| 表格 | 点一下就露出整张表的 Markdown | **单元格就地编辑**：格子内直接改，`Enter`/`Tab`/失焦写回 Markdown，`Esc` 取消 |
+| 粘贴 | 插到光标处，仍是源码 | **粘贴 Markdown 自动渲染成块**（编辑态按光标拆分、非编辑态追加文末），末尾留好光标；`Ctrl/⌘+Shift+V` 保留源码 |
+| LaTeX / Mermaid | 支持 | 行为不变；顺带修掉旧版 Mermaid **节点文字被 DOMPurify 清空**的问题（改用 SVG 文本标签，标签可见且仍过消毒） |
+| 标题 | 右键重命名 | 标题栏直接改，回车/失焦保存并同步左侧树 |
+
+保存、60 秒自动保存、`Ctrl/⌘+S`、密码锁定、分享、图片粘贴上传、高亮搜索全部沿用原管线；非所有者仍为只读（不可进入编辑、标题禁用）。
+
+### 3. 界面改版：Ink & Paper
+
+- **配色**：墨蓝 `#14202e`（顶栏/侧栏）+ 暖纸 `#faf7f1`（画布/弹窗）+ 黄铜 `#a9762c`（选中条/头像/焦点）；正文 `#22303c`，次要 `#6b6255`，全部走 CSS 变量（新增 `--color-accent`、`--font-display`）
+- **顶栏**：四个按钮收进**一个账号下拉**（头像=昵称首字 + 昵称 + 箭头；`Esc`/点击外部收起，`aria-expanded` 同步），顶栏只留语言胶囊与账号胶囊
+- **字体**：新增衬线展示字 Fraunces（品牌、文档标题、正文 h1/h2、弹窗标题），正文仍 Plus Jakarta Sans
+- **细节**：侧栏选中改黄铜指示条、工具栏与弹窗纸面化、暖色阴影、选区/滚动条转暖；Toast 下移，不再遮挡账号区
+
+### 4. 内置 API 使用说明
+
+- 账号下拉新增「API 使用说明」入口（账号弹窗的 API Key 区也有入口），弹窗内按接口分 **Tab** 查阅，不再是一屏到底
+- 六个分页：快速开始（鉴权 / 获取 Key / 只读约束 / 通用状态码）、文档树、节点详情、标题搜索、语义检索、辅助接口（me / users / health）
+- 每个接口给出：方法与路径、请求参数（位置 / 类型 / 必填 / 说明）、响应示例与字段说明；并附 **curl、Python（requests）、Java（HttpClient）** 三份代码样例，一键复制
+- 示例中的站点地址按当前访问地址自动填充，Key 用占位值；错误码与只读约束单独成表
+- 内容源是 `web/static/api-docs.json`（中英双语），前端 `api_docs.js` 只负责渲染；接口有变动时改这一份 JSON 即可，无需动 JS
+- 语言切换时文档内容跟随刷新（Tab、参数、说明、示例同步）
+
+### 5. 验证与兼容
+
+- 账号闭环：后端回归脚本 90 项、真实浏览器端到端 33 项全部通过（含限流 429、CSRF 403、安全响应头、停用即时失效、API Key 只读 8 项、API 文档 6 Tab 与三语言示例渲染）
+- 编辑器：真实浏览器 40 项通过（回车固化/退格合并/表格单元格/粘贴渲染/坏块隔离/刷新后渲染保持/只读视角）
+- `python scripts/check_i18n.py` 通过（en/zh 各 285 key 对齐）
+- 兼容：旧库启动自动补列 + 补 Key；Session 登录、加密、权限过滤、锁定文章排除、API 只读守卫均未改动
 
 ## 2026-11-17 升级：API Key 只读对接 · 文档保护 · 安全加固
 
@@ -66,7 +127,7 @@
 | 数据库 | SQLite（WAL 模式）+ `sqlite-vec` 向量扩展 |
 | 加密 | `cryptography`：AES-256-GCM + RSA-2048 混合加密 |
 | 语义检索 | `transformers` + `torch`（CPU）加载本地 `Qwen3-Embedding-0.6B` |
-| 前端 | 原生 JS（无框架、无构建），`marked` + `mermaid` + `katex` 全部本地化，可离线 |
+| 前端 | 原生 JS（无框架、无构建）：自研块级编辑器；`marked` / `mermaid` / `katex` / DOMPurify 本地化可离线；字体走 Google Fonts（Plus Jakarta Sans + Fraunces） |
 | 文档解析 | `python-docx`（Word）、`openpyxl`（Excel） |
 
 ## 功能
@@ -78,17 +139,39 @@
 - Ctrl+Click 多选节点，支持批量操作
 - 同级标题唯一性约束，避免重复
 
-### Markdown 编辑器
-- 分屏编辑：左侧 Markdown，右侧 HTML 实时预览，可拖拽分隔条调整比例
-- 拖拽吸附：分隔条拖到边缘自动切换为全屏 Markdown 或全屏预览
-- 双向滚动同步：Markdown 区滚动时 HTML 区自动跟随，反之亦然
-- 关键词高亮：工具栏输入框实时高亮预览中的匹配文本，并提供「上一条 / 下一条」快速跳转
-- Tab 键缩进、Ctrl/⌘+S 手动保存
-- 自动保存：停止编辑满 1 分钟后自动静默保存，编辑过程中不会触发；保存成功时工具栏右侧显示绿色对勾 + 文案（手动保存为「保存成功」，自动保存为「自动保存成功」），5 秒后淡出消失
+### 块级编辑器（所见即所得）
+
+文档按空行切分成「块」，每块独立渲染（`marked` → KaTeX → DOMPurify → Mermaid）。编辑区上方是可直接改名的标题，下方是纸面式正文：
+
+- **点击即编辑**：点任意段落/标题就地变成编辑框，没有边框、底色和占位文字，字体字号行高与正文一致，写起来像在纸上
+- **回车固化**：在光标处切分当前块——左边立即渲染成型，右边顺下去继续写；`Shift+回车` 是块内软换行（列表、代码块、多行公式用）
+- **退格合并**：行首退格把上一行并进来（上一行内容保留，可继续逐字删）；行尾 `Delete` 把下一行并进来；代码块/表格不做合并（保护结构）
+- **表格就地改**：点单元格直接在格子里编辑，`Enter` 保存并渲染、`Tab` 跳到下一格、失焦自动保存、`Esc` 取消；写回时同步更新 Markdown 源码，不再展开整张表
+- **粘贴即渲染**：从别处复制 Markdown 粘贴进来，直接变成对应的标题/列表/表格/公式/图表（编辑态按光标插入并切分，非编辑态追加到文末），末尾自动留好光标；`Ctrl/⌘+Shift+V` 保留源码形式粘贴
+- **故障隔离**：某块写坏了（如 Mermaid 语法错误）只在该块显示错误与原始文本，其它块照常显示，不影响整篇
+- **标题内联编辑**：改标题栏文字，回车或失焦即保存，左侧树同步刷新
+
+快捷键与格式：
+
+| 操作 | 效果 |
+|------|------|
+| `Enter` | 换行到下一块（当前内容固化渲染） |
+| `Shift+Enter` | 块内软换行（不固化） |
+| `Backspace`（行首） | 与上一行合并 |
+| `Delete`（行尾） | 并入下一行 |
+| `Tab` | 插入两个空格 |
+| `Ctrl/⌘+B` / `Ctrl/⌘+I` | 加粗 / 斜体 |
+| `Ctrl/⌘+S` | 立即保存 |
+| `Esc` | 放弃本块编辑，恢复渲染 |
+| `Ctrl/⌘+Shift+V` | 以纯 Markdown 源码粘贴 |
+
+- 工具栏仍提供加粗/斜体/下划线/删除线/行内代码/H1-H3/引用/列表/任务/代码块/链接/分割线/插图
+- 关键词高亮：工具栏输入框逐块高亮匹配文本，并提供「上一条 / 下一条」快速跳转
+- 自动保存：停止编辑满 1 分钟后自动静默保存；工具栏右侧显示绿色对勾 + 文案（手动「保存成功」/自动「自动保存成功」），5 秒后淡出
 - 未保存的修改在离开页面时仍会弹出提醒
-- Mermaid 图表（v12）：用 ```` ```mermaid ```` 围栏代码块写图表定义（flowchart / sequence / class / state / ER / gantt / pie / journey / gitGraph / mindmap / timeline / quadrant / sankey / xychart / requirement / architecture / block / packet / kanban 等），预览区自动渲染成矢量图，宽度跟着容器走，不会撑出横向滚动条
+- Mermaid 图表（v12）：用 ```` ```mermaid ```` 围栏代码块写图表定义（flowchart / sequence / class / state / ER / gantt / pie / journey / gitGraph / mindmap / timeline / quadrant / sankey / xychart / requirement / architecture / block / packet / kanban 等），自动渲染成矢量图；节点文字用 SVG 文本标签，能通过 DOMPurify 消毒后正常显示
 - LaTeX 公式：行内用 `$E=mc^2$`，块级用 `$$ \int_0^1 x^2\,dx=\frac13 $$`，由 KaTeX 渲染；公式有误时回退成纯文本而不是整段报错
-- 预览区自适应：表格单元格会自动换行，图片按容器宽度等比缩放，都不会出现横向滚动条
+- 长内容自适应：表格单元格自动换行、图片按容器宽度等比缩放，不出现横向滚动条
 
 ### 文件导入
 - 支持导入 .doc / .docx（Word）、.xlsx（Excel）、.txt、.md 及常见源代码文件
@@ -135,13 +218,19 @@
 - 选择存在浏览器本地（`localStorage` + cookie `ops-wiki-lang`），刷新与重开都保留；因为登录前就要能切换，所以不做账号级同步
 - 后端以中文原文为 msgid 建立英文字典（`services/i18n.py`），业务 handler 无需改动，在 JSON 出口统一翻译
 
-### 管理员功能
-- 第一个注册的用户自动成为管理员，后面的人注册需要审批
-- 管理员面板：查看所有用户（含注册时间、角色）、审批新用户、停用账户
+### 账号与用户管理
+- **自动引导**：空库首次启动自动创建管理员 `admin / 123456`（此时页面首次打开会弹窗提示账号密码），管理员首次登录后提示永久消失；已有管理员则不做任何处理
+- **强制改密**：初始密码账号（引导管理员、管理员新建的用户、被重置密码的用户）登录后必须先改密，改完才能继续使用
+- **管理员面板**：查看所有用户（角色 / 状态 / 注册时间 / 最后登录 / 是否已有 API Key / 是否仍用初始密码）、新建用户、编辑资料（昵称、邮箱、管理员权限）、重置密码、审批、停用
+- 新建用户复用注册弹窗（不设密码，统一初始密码 `123456`，首次登录强制修改）；邮箱必填且唯一
+- **管理员交接**：编辑用户时勾选「管理员权限」即指派、取消即收回；不能取消自己，未绑定邮箱的管理员也不能被取消（否则无法登录）
 - 管理员不能停用自己的账号
+- 每个用户（含管理员）建号时自动预置一条**只读 API Key**，可在「账号」弹窗里重新生成并一次性复制；任何人都看不到别人的 Key
 
 ### 界面与主题
-- 藏蓝（Navy）+ 白的配色方案，专业简洁
+- **Ink & Paper 设计语言**：墨蓝 `#14202e`（顶栏 / 侧栏）+ 暖纸 `#faf7f1`（画布 / 弹窗）+ 黄铜 `#a9762c`（选中条 / 头像 / 焦点），暖灰描边与阴影，全部由 CSS 变量驱动
+- **顶栏收敛**：账号相关操作（账号、修复图片、用户管理、登出）收进一个账号下拉；头像用昵称首字，`Esc` / 点击外部收起，键盘可操作；Toast 下移到顶栏之下
+- **排版**：衬线展示字 Fraunces 用于品牌、文档标题、正文 h1/h2、弹窗标题；正文 Plus Jakarta Sans
 - 顶部以文字 Logo「Ops Wiki」替代原来的书籍图标
 - 统一为单一亮色主题，已取消亮 / 暗模式切换
 - 图标统一用内联 SVG（不依赖图标字体，也不用 emoji）
@@ -258,7 +347,7 @@ python scripts/build_vectors.py --prune      # 顺带清理已删除节点的残
 
 ### 启动
 
-项目提供了 `run.sh` 一键脚本，默认：**gunicorn 单 worker + gthread 8 线程 + 只监听 `127.0.0.1:5100` + 自动启动 cloudflared 快速隧道**。日志与隧道状态在 `/Users/paohe/Documents/logs/ops-wiki`。
+项目提供了 `run.sh` 一键脚本，默认：**gunicorn 单 worker + gthread 8 线程 + 监听地址取自 `OPS_WIKI_HOST`（代码默认 `127.0.0.1`）+ 可自动启动 cloudflared 快速隧道**。当前云服务器部署为 `OPS_WIKI_HOST=0.0.0.0`、`OPS_WIKI_TUNNEL=0`（从家庭网络直连）。日志与隧道状态在 `ops-wiki` 的 `logs/` 目录（作者本机为 `/Users/paohe/Documents/logs/ops-wiki`）。
 
 ```bash
 # 首次部署先生成本地密钥；TOTP 为可选，不需要可删掉 .env 里的 OPS_WIKI_TOTP_SECRET
@@ -277,10 +366,14 @@ python scripts/init_security_env.py --account your@email
 - 公开注册默认关闭；新增用户或重置密码用本机 CLI：
 
 ```bash
-python scripts/manage_users.py list
-python scripts/manage_users.py create --email user@example.com --nickname Name --admin
+python scripts/manage_users.py list                      # 显示 RESET（仍用初始密码）/ 最后登录
+python scripts/manage_users.py create --email user@example.com --nickname Name [--admin]
 python scripts/manage_users.py passwd --email user@example.com
+python scripts/manage_users.py passwd --email admin      # 未绑定邮箱的引导管理员用别名找回
 ```
+
+- `create` 建号会同时预置 API Key；`passwd` 重置后该用户下次登录会被要求再改一次密码
+- 网页端已支持建号 / 改密 / 重置 / 管理员交接，CLI 保留作为**初始化与找回通道**
 
 - 想临时禁用隧道：`.env` 设 `OPS_WIKI_TUNNEL=0`；想本机调试用 Flask 内置服务器：`OPS_WIKI_MODE=dev ./run.sh start`。
 - 不要直接监听 `0.0.0.0`；公网入口只应经过 cloudflared。
@@ -325,23 +418,29 @@ ops-wiki/
 ├── requirements.txt        # 依赖（含 gunicorn）
 ├── scripts/
 │   ├── build_vectors.py    # 向量索引：解密文章 -> 分块 -> CPU 编码 -> 写入 sqlite-vec
-│   └── check_i18n.py       # 国际化一致性检查（残留中文 / 字典 key 对齐 / 后端文案覆盖）
+│   ├── check_i18n.py       # 国际化一致性检查（残留中文 / 字典 key 对齐 / 后端文案覆盖）
+│   ├── manage_users.py     # 用户管理 CLI：列表 / 建号（预置 API Key）/ 改密（支持 admin 别名）
+│   ├── manage_api_key.py   # 只读 API Key：创建 / 列表 / 吊销
+│   └── init_security_env.py# 生成 .env（SECRET_KEY 等）
 ├── src/
 │   └── ops_wiki/           # 后端 Python 包（按用途归类为 4 个子包）
 │       ├── core/           # 应用装配与配置
-│       │   ├── app.py          # 应用入口：组装 Flask、注册蓝图、图片路由、加载 sqlite-vec、建表/迁移
+│       │   ├── app.py          # 应用工厂：蓝图、图片路由、sqlite-vec、建表/迁移、引导管理员
 │       │   ├── config.py       # 配置：SECRET_KEY、数据库、邮件、图片目录、embedding 参数
 │       │   └── extensions.py   # 扩展实例：db、login_manager
 │       ├── models/         # 数据模型
-│       │   └── models.py       # User、Node、NodePermission
+│       │   └── models.py       # User、Node、NodePermission、ApiKey
 │       ├── routes/         # 蓝图路由（按业务入口划分）
-│       │   ├── auth.py         # 认证：注册/登录/登出/session（含 RSA 密钥生成）
+│       │   ├── auth.py         # 认证：登录（邮箱 / admin 别名）、改密、个人资料、API Key 自助
 │       │   ├── views.py        # 主 API：节点 CRUD、树、搜索（标题/语义）、导入、分享、转让、图片上传
-│       │   └── admin.py        # 管理：用户审批、停用、列表
+│       │   └── admin.py        # 管理：用户列表 / 新建 / 编辑（含管理员权限）/ 重置密码 / 审批 / 停用
 │       └── services/       # 安全、检索与横切工具
 │           ├── crypto.py       # 加解密：AES-256-GCM + RSA-2048 混合加密
 │           ├── decorators.py   # 装饰器：管理员权限校验
 │           ├── email_utils.py  # 邮件通知（无 SMTP 时降级为日志）
+│           ├── api_key.py      # API Key：生成/校验/鉴权 + 每用户默认 Key 预置与轮换
+│           ├── users.py        # 统一建号：初始密码、RSA 密钥对、强制改密标记、API Key
+│           ├── security.py     # TOTP、滑动窗口限流、同源校验、密码强度
 │           ├── embedding.py    # 本地 Qwen3-Embedding（CPU）懒加载与编码
 │           ├── chunker.py      # 文章分块（标题+正文，带重叠）
 │           ├── vector_store.py # sqlite-vec 建表与 KNN 检索
@@ -371,9 +470,10 @@ ops-wiki/
 
 | 表 | 说明 |
 |----|------|
-| `user` | 账号：邮箱、密码哈希、昵称、激活/管理员标志、RSA 密钥对 |
+| `user` | 账号：邮箱、密码哈希、昵称、激活/管理员标志、RSA 密钥对、初始密码标记（`must_change_password`）、最后登录时间（`last_login_at`） |
 | `node` | 文档树节点：标题、内容（article 为密文）、类型、父节点、排序、锁定字段 |
 | `node_permission` | 授权/回收记录（`is_active` 区分授权与撤销） |
+| `api_key` | 只读 API Key：sha256 哈希、前缀、状态、过期 / 最后使用时间（明文仅生成时出现一次） |
 
 语义检索表（启动时自动创建，写入由索引脚本/异步任务完成）：
 
@@ -384,7 +484,12 @@ ops-wiki/
 | `vec_index_state` | 每个节点的索引状态：内容指纹 `source_hash`、块数、模型标识 |
 | `vec_meta` | 索引元信息：模型名、维度、构建时间 |
 
-启动时还会做两件兼容处理：`_migrate_schema()` 给旧库补齐 `node.is_locked` / `node.lock_password_hash` 列；`_init_vector_schema()` 幂等创建上述向量表。每个 SQLite 连接都会自动加载 `sqlite-vec` 扩展。
+启动时还会做四件兼容处理（全部幂等）：
+
+1. `_migrate_schema()` 给旧库补齐 `node.is_locked` / `node.lock_password_hash` / `node.api_hidden`、`user.must_change_password` / `user.last_login_at` 列；
+2. `_bootstrap_admin()` 在**没有任何管理员**时自动创建 `admin / 123456`（`email` 为空字符串，只能先用别名登录），并为**所有用户**补齐默认只读 API Key；
+3. `_init_vector_schema()` 幂等创建上述向量表；
+4. 每个 SQLite 连接自动加载 `sqlite-vec` 扩展。
 
 ## API 概览
 
@@ -394,11 +499,15 @@ ops-wiki/
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/config` | 公开登录页配置：`registration_enabled` / `totp_required` |
-| POST | `/register` | 注册；**默认关闭**。临时开启时空库首个用户必须提交 `setup_token`，新密码至少 12 位 |
-| POST | `/login` | 登录（密码 + 可选 TOTP；失败限流：IP 20/5min、邮箱 10/15min） |
+| GET | `/config` | 公开登录页配置：`registration_enabled`、`totp_required`；仅当管理员从未登录且仍用初始密码时额外返回 `bootstrap{show,username,password}` |
+| POST | `/register` | 公开注册；**默认关闭**。临时开启时空库首个用户必须提交 `setup_token`，新密码至少 12 位。网页「新建用户」走 `/api/admin/users`，不经过此接口 |
+| POST | `/login` | 登录：标识可以是邮箱（大小写不敏感）或 `admin` 别名（仅对未绑定邮箱的管理员生效）；密码 + 可选 TOTP；成功记录 `last_login_at`；失败限流 IP 20/5min、账号 10/15min |
 | POST | `/logout` | 登出 |
-| GET | `/me` | 当前用户信息 |
+| GET | `/me` | 当前用户信息（含 `must_change_password`，前端据此强制改密） |
+| POST | `/change-password` | 修改自己的密码：校验当前密码，新密码 ≥12 位且不得等于初始密码 / 当前密码 / 账号；失败限流 10/15min |
+| PUT | `/profile` | 修改自己的昵称（邮箱只能由管理员在用户管理里改） |
+| GET | `/api-key` | 查看自己的 API Key 元信息（前缀、创建时间、最后使用），**不返回明文** |
+| POST | `/api-key/regenerate` | 轮换自己的默认 API Key：旧 Key 立即失效，新明文仅本次响应返回一次；限流 5 次/小时 |
 
 ### API Key（只读机器对接）
 
@@ -409,6 +518,10 @@ ops-wiki/
 - Key 等价于其所属用户的只读身份，按该用户的节点权限过滤（所有者 + 被授权节点）
 - **API 不可读范围**：右键菜单「文档保护」开启的节点及其子树（列表隐藏、详情 403、检索排除）；锁定文章（详情 403、检索排除）。Web 端不受影响
 - 明文只在创建时显示一次，库中只存 sha256 哈希；支持吊销与可选过期时间
+- **每个账号建号时自动预置一条名为 `default` 的 Key**（含管理员），存量用户启动时补齐；已在用的旧 Key（如 `ai-coach`）保持原状
+- Web 端「账号」弹窗可查看前缀、**重新生成并一次性复制**（旧 Key 立即失效）；所有账号（含管理员）都只能管理自己的 Key，任何列表接口只返回 `has_api_key` 布尔
+- 明文不可回显（库里只有哈希），忘记只能重新生成
+- **内置「API 使用说明」**（账号 → API 使用说明）：按接口分 Tab，含方法/路径、请求参数、返回字段、响应示例，以及 curl、Python（requests）、Java（HttpClient）三种可直接复制的调用样例；内容来自 `web/static/api-docs.json`，中英双语随界面语言切换
 
 管理（在 conda `wiki` 环境执行）：
 
@@ -460,9 +573,12 @@ curl -H "X-API-Key: owk_xxx" "http://127.0.0.1:5100/api/nodes/semantic-search?q=
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/users` | 所有用户列表（含角色、状态、注册时间） |
+| GET | `/users` | 所有用户列表（角色、状态、注册时间、最后登录、`must_change_password`、`has_api_key`；**不含任何 Key 材料**） |
+| POST | `/users` | 新建用户：邮箱必填且唯一、昵称缺省取邮箱前缀、初始密码 `123456`、首登强制改密、自动预置 API Key |
+| PUT | `/users/:id` | 编辑昵称 / 邮箱（绑定后不可清空，可换绑）/ 管理员权限（`is_admin`；不能取消自己，未绑定邮箱的管理员不可取消） |
+| POST | `/users/:id/reset-password` | 重置密码为 `123456` 并要求下次登录改密（不能重置自己） |
 | POST | `/users/:id/approve` | 审批激活用户 |
-| POST | `/users/:id/deactivate` | 停用用户（不能停自己） |
+| POST | `/users/:id/deactivate` | 停用用户（不能停自己；停用后 Session 与 API Key 立即失效） |
 
 ### 页面与静态文件
 
@@ -530,13 +646,21 @@ python scripts/check_i18n.py
 - 分块文本会以明文形式存入 `node_chunk`（用于展示命中片段）。若对这一点敏感，可以改为只存向量、检索时再解密取片段。
 - 邮件通知的语言跟随**分享者的当前界面语言**，而不是收件人的语言。
 - 数据库、图片、日志都在 `.gitignore` 里，不会随代码提交；`_ASSET_ROOT` 是作者机器上的绝对路径，部署到别处记得改。
+- 编辑器以**空行**切块（代码围栏与独立 `$$` 公式内部的空行不切）；连续多个空行在保存时会归一化为一个。
+- 行首退格会与上一行合并，但**代码块和表格不参与合并**（强行并会破坏结构），此时退格到行首不动作。
+- 粘贴的 Markdown 会**直接渲染成块**；如果只想保留源码，用 `Ctrl/⌘+Shift+V`。
+- 撤销以「块」为单位（每块是独立的编辑框），不提供跨块整页撤销。
+- API Key 明文只在生成时出现一次（库中只有 sha256 哈希），忘记只能重新生成；旧 Key 可继续用脚本吊销。
+- 引导管理员是唯一允许空邮箱的账号：未绑定邮箱时只能用 `admin` 别名登录，绑定后与普通账号一样只能用邮箱登录；未绑定邮箱时不能取消其管理员权限（会锁死账号）。
+- 初始密码 `123456` 只是引导值：正常使用前必须改为 ≥12 位的新密码，且新密码不能与初始密码 / 当前密码 / 账号相同。
 
 ## 公网访问安全模型（快速隧道）
 
 当前公网访问 = **cloudflared 快速隧道 + 应用层加固**：
 
-- app 只监听 `127.0.0.1:5100`；gunicorn 单 worker + 8 gthread，`ProxyFix` 解析 cloudflared 的 `X-Forwarded-Proto/Host/For`。
-- 登录：密码 + 可选 TOTP；**当前部署 TOTP 关闭**。IP 20 次失败/5 分钟、邮箱 10 次失败/15 分钟；未知邮箱也执行一次 dummy scrypt，降低时序枚举。
+- 监听地址由 `.env` 的 `OPS_WIKI_HOST` 决定：**当前云服务器部署为 `0.0.0.0:5100`**（用户从家庭网络直连，`OPS_WIKI_TUNNEL=0`）；gunicorn 单 worker + 8 gthread，`ProxyFix` 解析反代的 `X-Forwarded-Proto/Host/For`。外网暴露的安全边界由云安全组 / 强口令 / 可选 HTTPS 反代承担——**不要擅自把监听改回 loopback 或开关隧道**。
+- 登录：密码 + 可选 TOTP；**当前部署 TOTP 关闭**。IP 20 次失败/5 分钟、账号 10 次失败/15 分钟；未知账号也执行一次 dummy scrypt，降低时序枚举。
+- 账号基线（2026-12）：初始密码账号（引导管理员 / 管理员新建 / 被重置密码）除「改密 / 登出 / 重新登录」外的**所有非 GET 请求直接 403**，强制改密不只靠前端弹窗；改密需校验当前密码且限流；邮箱绑定后不可解绑（仅可换绑），管理员绑定邮箱后 `admin` 别名自动失效。
 - 会话：`HttpOnly`、`Secure`、`SameSite=Lax`、12 小时过期；停用账号的旧 session 立即失效。
 - 注册默认关闭；空库首次初始化必须提供本机 `OPS_WIKI_SETUP_TOKEN`（正常部署直接用 `manage_users.py create`）。
 - 所有非 GET 请求校验 `Origin`/`Referer` 同源（无 Origin 的非浏览器客户端放行，由登录/API Key 鉴权负责）。

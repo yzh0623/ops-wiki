@@ -89,3 +89,60 @@ def authenticate() -> tuple[User, ApiKey] | None:
         db.session.commit()
 
     return user, row
+
+
+# ─── 预置与自助轮换 / Provisioning and self-service rotation ───
+
+# 用户默认 Key 的用途名（每个用户一条；自助轮换只针对它）
+# Name of a user's default key; self-service rotation only touches this one
+DEFAULT_KEY_NAME = 'default'
+
+
+def get_default_key(user: User) -> ApiKey | None:
+    '''返回用户当前有效的默认 Key；不存在返回 None。'''
+    return ApiKey.query.filter_by(
+        user_id=user.id, name=DEFAULT_KEY_NAME, is_active=True
+    ).first()
+
+
+def ensure_default_key(user: User) -> ApiKey:
+    '''
+    保证用户有一条有效的默认 Key（幂等）：已有则原样返回，
+    没有则生成一条（明文不落任何地方，只存哈希）。
+    Idempotently make sure the user has an active default key.
+    '''
+    row = get_default_key(user)
+    if row is not None:
+        return row
+    plain = generate_key()
+    row = ApiKey(
+        user_id=user.id,
+        name=DEFAULT_KEY_NAME,
+        key_hash=hash_key(plain),
+        key_prefix=plain[:12],
+        is_active=True,
+    )
+    db.session.add(row)
+    db.session.commit()
+    return row
+
+
+def rotate_default_key(user: User) -> tuple[str, ApiKey]:
+    '''
+    轮换默认 Key：旧的全部吊销，生成新 Key 并把明文返回一次（仅此一次）。
+    Rotate the default key: revoke old ones, return the new plaintext once.
+    '''
+    ApiKey.query.filter_by(
+        user_id=user.id, name=DEFAULT_KEY_NAME, is_active=True
+    ).update({'is_active': False})
+    plain = generate_key()
+    row = ApiKey(
+        user_id=user.id,
+        name=DEFAULT_KEY_NAME,
+        key_hash=hash_key(plain),
+        key_prefix=plain[:12],
+        is_active=True,
+    )
+    db.session.add(row)
+    db.session.commit()
+    return plain, row

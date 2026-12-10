@@ -2,7 +2,7 @@
 
 > **上级文件：** `../AGENTS.md`（全局宪法）。本文件是它在 ops-wiki 的落地细则。
 > **冲突时：** 用户当前指令 > `../AGENTS.md` > 本文件 > 现有代码。
-> **修订：** 2026-11-17。
+> **修订：** 2026-12-10（账号闭环 / 编辑器 2.0 / 设计基线）。
 
 ---
 
@@ -21,10 +21,11 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 |---|---|
 | 运行环境 | **conda `wiki`**（Python 3.12）；启动 `./run.sh start|stop|restart|status` |
 | 后端 | Flask 3 + Flask-SQLAlchemy 3 + Flask-Login |
-| 存储 | SQLite（WAL）：`../bak-lite/db/ops-wiki/wiki.sqlite`；图片 `../bak-lite/imgs/ops-wiki/` |
+| 存储 | SQLite（WAL）：`/home/ubuntu/prod/data/ops-wiki/db/wiki.sqlite`；图片 `/home/ubuntu/prod/data/ops-wiki/imgs/`（`core/config.py::_ASSET_ROOT`） |
 | 语义检索 | sqlite-vec + 本地 Qwen3-Embedding-0.6B（CPU，1024 维），模型在 `~/Documents/modelscope/qwen/embedding` |
 | 内容加密 | AES-256-GCM + RSA-2048；article 自动加密；锁定文章排除出检索 |
-| 端口 | 5100；**只绑定 `127.0.0.1`**；公网访问只允许经 cloudflared 快速隧道，**禁止直接监听 `0.0.0.0` 或路由器端口转发** |
+| 前端 | 原生 JS（无框架/无构建）；**块级编辑器**（自研）+ 账号下拉 + Ink & Paper 设计令牌 |
+| 端口 | 5100；**监听地址由 `.env` 的 `OPS_WIKI_HOST` 决定，当前生产为 `0.0.0.0:5100`、`OPS_WIKI_TUNNEL=0`——这是用户明确要求的配置（家庭网络直连），禁止改回 `127.0.0.1` 或擅自开/关隧道**。外网暴露的安全边界由云安全组 / 强口令 / 可选 HTTPS 反代承担；如需调整绑定或隧道，先问用户 |
 
 ---
 
@@ -62,6 +63,11 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 7. 不带 Key `GET` → 401；带无效 Key → 401。
 8. Session 登录路径不受影响（登录后读写正常，受保护文档会话可读）。
 
+**每用户默认 Key（2026-12-10 起）：**
+
+- 建号即预置 `default` Key（`services/users.py::provision_user` → `api_key.ensure_default_key`），启动时给存量用户补齐；**仍只存哈希**，明文仅在用户自助轮换时返回一次（`POST /api/auth/api-key/regenerate`，限流 5/h）。
+- `GET /api/auth/api-key` 只返回本人前缀/时间；管理端用户列表只给 `has_api_key` 布尔。**禁止**任何接口返回他人 Key 材料，**禁止**为了“可随时查看”给 Key 增加明文存储。
+
 ---
 
 ## 4. 工程约束
@@ -74,7 +80,7 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 
 ### 4.1 公网访问安全基线（2026-11-30 起）
 
-- 运行方式：`run.sh` 默认 gunicorn **单 worker** + gthread 8 线程，只监听 `127.0.0.1:5100`；公网只经 `./cloudflared` 快速隧道。
+- 运行方式：`run.sh` 默认 gunicorn **单 worker** + gthread 8 线程；监听地址取自 `OPS_WIKI_HOST`（代码默认 `127.0.0.1`，**当前云部署按用户要求为 `0.0.0.0:5100`**），隧道开关取自 `OPS_WIKI_TUNNEL`（当前为 `0`）。改动绑定地址或隧道前必须得到用户确认。
 - `.env` 必须由 `scripts/init_security_env.py` 生成，至少包含 `OPS_WIKI_SECRET_KEY`；**禁止**在源码里恢复固定 SECRET_KEY 兜底。`OPS_WIKI_TOTP_SECRET` 为可选，留空即关闭 2FA（当前部署按用户决定关闭）。
 - 公开注册默认关闭（`OPS_WIKI_ALLOW_REGISTRATION=0`）；新增用户/重置密码只用本机 `scripts/manage_users.py`。空库首次初始化必须提供 `OPS_WIKI_SETUP_TOKEN`。
 - 登录 = 密码 + 可选 TOTP；失败限流（IP 20/5min、邮箱 10/15min）、会话 `Secure/HttpOnly/SameSite=Lax`、12 小时过期、停用账号即时失效。若启用 TOTP，必须先在本地把 `otpauth://` 加入 Authenticator，再开启；禁止在用户无法取得密钥时远程开启。
@@ -84,12 +90,70 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 - 数据权限：创建/移动/批量导入只能挂到自己的节点下；删除含他人子节点的父节点必须拒绝；API Key 的标题/语义检索必须按完整祖先链排除 `api_hidden` 子树。
 - 回归：修改认证/安全头/权限代码后，必须重跑 `scripts/check_i18n.py`、API Key 只读 8 项、限流/CSRF/安全头/上传/权限隔离测试；如启用 TOTP，再跑 TOTP 登录回归。
 
+### 4.2 账号体系基线（2026-12-10 起）
+
+**数据模型**
+
+- `user` 新增 `must_change_password`（初始密码标记）、`last_login_at`；旧库由 `_migrate_schema()` 补列。
+- 引导管理员是**唯一允许空邮箱**的账号（`email=''` 哨兵）；普通账号邮箱必填且唯一（大小写不敏感查重）。
+
+**引导与建号**
+
+- `core/app.py::_bootstrap_admin()`：无 `is_admin=True` 用户时创建 `admin / 123456`（昵称「管理员」、强制改密、RSA 密钥对、预置 API Key），日志告警；幂等。每次启动为所有用户补齐 `default` API Key。
+- 建号**必须**走 `services/users.py::provision_user()`（统一密码哈希、RSA 密钥对、`must_change_password`、API Key）；禁止在别处手写 `User(...)` + `set_password` 绕过。
+- 初始密码常量只有 `services/users.py::DEFAULT_PASSWORD`（`123456`）一处。
+
+**登录与改密**
+
+- 登录标识：邮箱（大小写不敏感）或 `admin` 别名；别名只命中 `is_admin=True AND email=''`，**管理员绑定邮箱后别名自动失效**。未知账号仍跑 dummy scrypt，错误文案统一。
+- 邮箱绑定后**不可解绑**，只能由管理员换绑（`PUT /api/admin/users/{id}`）；任何人不可清空自己的邮箱。
+- 强制改密：前端 `#force-change-overlay`（不可关闭）+ 后端全局守卫 `core/app.py::_enforce_initial_password_change()`——`must_change_password` 会话只放行 `auth.change_password` / `auth.logout` / `auth.login`，其余非 GET 一律 403。**禁止**删除或加白名单。
+- 新密码策略：≥`MIN_PASSWORD_LENGTH`（12），且不得等于初始密码 / 当前密码 / 账号或邮箱；改密限流 10/15min。
+
+**管理员与用户管理**
+
+- `POST /api/admin/users` 建号（邮箱必填、小写归一、初始密码、预置 Key）；`PUT /api/admin/users/{id}` 改昵称/邮箱/`is_admin`；`POST .../reset-password` 重置为初始密码并强制改密。
+- 角色规则：**不能取消自己的管理员**；**未绑定邮箱的管理员不能取消**（会锁死账号）；不能重置自己的密码；不能停用自己。
+- 公开注册保持关闭（`ALLOW_REGISTRATION=0`）；网页「新建用户」走管理端接口，不开放注册。
+
+**回归**
+
+- 后端 90 项 + 浏览器 30 项（临时空库 + Playwright 的一次性脚本，未纳入仓库）。至少覆盖：引导弹窗只出现到首登、别名绑定后失效、邮箱不可解绑、重置后强制改密、初始密码写拦截 403、角色指派/收回、停用后 Session 与 Key 立即失效。
+
+### 4.3 编辑器架构基线（2026-12-10 起）
+
+- **唯一存储格式仍是 Markdown**：`#markdown-editor` 是隐藏的源缓存；`WikiEditor.loadContent(nodeId, markdown, grantees, isOwner, locked, unlocked, title)` 的第 7 个参数是标题（4 处调用点必须同步）。
+- **块模型**：按空行切块（代码围栏、独立 `$$` 行内部不切）；`blocks[]` 即文档；`serializedContent()` 负责序列化（空块丢弃）。编辑器 DOM：`#doc-title-bar > #doc-title-input` + `#html-preview.block-stack > #block-list > .doc-block`。
+- **逐块渲染**：`marked → KaTeX 扩展 → DOMPurify → Mermaid`，统一入口 `paintBlock(el, md, html?)`；单块异常只降级该块（`.block-error`），**禁止**回退为整页重渲染。
+- **交互语义**：点击块 → 就地 textarea（无边框/无底色/无占位/无焦点环，排版与正文一致）；`Enter` 在光标处切分（左半固化渲染、右半续写）、`Shift+Enter` 软换行、行首 `Backspace` 合并上一块、行尾 `Delete` 并入下一块、`Esc` 放弃；代码块/表格不参与行合并；空块回车不堆叠。
+- **表格**：单元格就地 `input`，`Enter`/`Tab`/失焦按行映射写回 Markdown（`| … |` 重建），`Esc` 取消；行内 Markdown 用 `marked.parseInline` + DOMPurify。
+- **粘贴**：文本 Markdown 走 `insertPastedMarkdown()` 切块渲染（编辑态按光标拆分、非编辑态追加文末）；`Ctrl/⌘+Shift+V` 保留源码；图片仍走上传。
+- **安全**：每块渲染结果必须过 DOMPurify；Mermaid 保持 `securityLevel:'antiscript'` 且 SVG 再过 DOMPurify，`htmlLabels:false`（顶层 + `flowchart` 两层）以保证节点文字走 SVG `<text>`（`foreignObject` 内容会被 DOMPurify 清空）；DOMPurify 缺失时 fail closed。**禁止**为修渲染而放宽消毒。
+- **保存/自动保存/锁定/分享/高亮**沿用原管线；`performSave()` 前先 `commitActive()`；块内输入即标记 `isDirty`（防止未提交编辑丢失）。
+- 非所有者：块不可编辑、标题禁用、只读徽标；`#block-list.is-readonly` 控制光标样式。
+
+### 4.4 前端设计基线（2026-12-10 起）
+
+- 设计语言 **Ink & Paper**：墨蓝 `#14202e`、暖纸 `#faf7f1`、黄铜 `#a9762c`；新增颜色/字号必须走 `style.css` 的 CSS 变量（`--color-*`、`--font-size-*`、`--font-display`），禁止在组件里散落硬编码色值。
+- 顶栏只保留「语言胶囊 + 账号胶囊」；账号相关操作（账号、修复图片、用户管理、登出）必须在 `#user-menu` 下拉里（保持 `aria-expanded`、`Esc`/外部点击收起）。**禁止**重新把按钮平铺回顶栏。
+- 文案一律走 i18n：`data-i18n*` 或 `I18n.t()`，中英同步；改完跑 `python scripts/check_i18n.py`。
+- Toast 固定在顶栏之下（`top: calc(var(--topbar-height) + 12px)`），不得遮挡账号区。
+
+### 4.5 内置 API 文档基线（2026-12-10 起）
+
+- **唯一数据源是 `web/static/api-docs.json`**（中英双语，按 group 分 Tab）：只登记**只读**接口；每个接口必须写清 method / path、请求参数（`in` / `type` / `required` / 说明）、响应示例与字段说明，以及 curl、Python（requests）、Java（HttpClient）三份样例。
+- `web/static/js/api_docs.js` 只负责取数与渲染，**不得**把接口文案写死在 JS 里（`check_i18n.py` 会扫中文）；新增的界面 chrome 文案必须中英同步。
+- 新增或修改只读接口后，**必须同步 JSON**，否则文档与实现不一致（文档 Tab 与实际接口一一对应）。
+- 示例中的 Key 只能用占位值（`owk_your_key_here`），站点地址用运行时 `location.origin`；**禁止**把真实 Key 写进文档、截图或 Git。
+- 回归：账号 E2E 已包含文档用例（6 个 Tab、路径可见、curl/Python/Java 样例渲染、语言切换刷新）。
+
 ---
 
 ## 5. 文档与遗留
 
 - 本项目内**不新增文档**；仅维护 `README.md`（含 API Key 用法）与本文件。
 - 开发过程记录写 `../docs/开发过程/<主题>/`；里程碑/亮点分享写 `../docs/技术分享/`（分章节）。
+- 2026-12 本轮升级的对应文档：里程碑 `../docs/技术分享/ops-wiki-账号闭环与块级编辑器.md`；过程记录 `../docs/开发过程/ops-wiki/2026-12-10-账号体系闭环与编辑器2.0.md`。
 - `README.md` / `README.en.md` 中仍有作者机器的 Linux 示例路径，属历史文档，修改代码时不必顺手改文档路径，除非用户要求。
 
 ---
@@ -108,8 +172,15 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 - ❌ 修改文案不跑 `check_i18n.py`。
 - ❌ 把数据文件、密钥、模型提交到 Git。
 - ❌ 恢复源码里的固定 SECRET_KEY，或把 `.env` 提交到 Git。
-- ❌ 直接监听 `0.0.0.0`、做路由器端口转发，或绕过 cloudflared 暴露 5100。
+- ❌ 未经用户确认修改监听地址或隧道开关：当前 `0.0.0.0:5100` + `OPS_WIKI_TUNNEL=0` 是用户明确配置（家庭直连），不得改回 loopback 或擅自开隧道。
 - ❌ 移除/削弱登录限流、CSRF 同源校验、安全响应头、上传大小/魔数校验；如启用 TOTP，也不得削弱 TOTP。
 - ❌ 重新开启公开注册而不要求 `OPS_WIKI_SETUP_TOKEN` 并做限流。
 - ❌ 允许创建/移动/批量导入挂到他人节点下，或让 API 检索泄露 `api_hidden` 子树的子节点。
+- ❌ 移除/绕过初始密码写拦截（`_enforce_initial_password_change`），或把强制改密降级为可关闭的前端弹窗。
+- ❌ 允许解绑邮箱、允许取消自己的管理员、允许取消未绑定邮箱管理员的角色（否则账号锁死）。
+- ❌ 绕过 `provision_user()` 建号（漏掉 RSA 密钥对 / 强制改密标记 / API Key 预置）。
+- ❌ 把逐块渲染回退成整页重渲染，或移除块级 DOMPurify / Mermaid 消毒 / DOMPurify 缺失时的 fail closed。
+- ❌ 通过任何接口把 API Key 明文返回给非本人（包括管理端列表、日志、前端缓存）。
+- ❌ 在 API 文档（JSON / 界面 / README）里宣称可写能力，或文档所列接口与实际权限不一致；❌ 把真实 API Key 写进示例、截图或仓库。
+- ❌ 在顶栏恢复多个并列操作按钮，或绕过设计令牌散落硬编码配色。
 - ❌ 伪造验证结果。

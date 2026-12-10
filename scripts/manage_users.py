@@ -31,8 +31,10 @@ os.environ.setdefault('OPS_WIKI_EMBED_WARMUP', 'false')
 from src.ops_wiki.core.app import create_app  # noqa: E402
 from src.ops_wiki.core.extensions import db  # noqa: E402
 from src.ops_wiki.models import User  # noqa: E402
+from src.ops_wiki.services.api_key import ensure_default_key  # noqa: E402
 from src.ops_wiki.services.crypto import generate_key_pair  # noqa: E402
 from src.ops_wiki.services.security import password_error  # noqa: E402
+from src.ops_wiki.services.users import ADMIN_ALIAS  # noqa: E402
 
 
 def _read_password() -> str:
@@ -56,11 +58,20 @@ def cmd_list(_args) -> int:
     if not users:
         print('（没有用户）')
         return 0
-    print(f'{"ID":>4}  {"ADMIN":<5} {"ACTIVE":<6} EMAIL / NICKNAME')
+    print(
+        f'{"ID":>4}  {"ADMIN":<5} {"ACTIVE":<6} {"RESET":<5} '
+        f'{"LAST_LOGIN":<19} EMAIL / NICKNAME'
+    )
     for user in users:
+        last_login = (
+            user.last_login_at.strftime('%Y-%m-%d %H:%M')
+            if user.last_login_at else '-'
+        )
         print(
             f'{user.id:>4}  {str(bool(user.is_admin)):<5} '
-            f'{str(bool(user.is_active)):<6} {user.email} / {user.nickname or "-"}'
+            f'{str(bool(user.is_active)):<6} '
+            f'{str(bool(user.must_change_password)):<5} '
+            f'{last_login:<19} {user.email or "admin(未绑定邮箱)"} / {user.nickname or "-"}'
         )
     return 0
 
@@ -90,26 +101,41 @@ def cmd_create(args) -> int:
     user.rsa_private_key = private_pem
 
     db.session.add(user)
+    db.session.flush()
+    ensure_default_key(user)
     db.session.commit()
     print(
         f'已创建用户 id={user.id} email={user.email} '
-        f'admin={user.is_admin} active={user.is_active}'
+        f'admin={user.is_admin} active={user.is_active} api_key=已预置'
     )
     return 0
 
 
+def _find_user(identifier: str) -> User | None:
+    '''按邮箱查找；identifier 为 “admin” 时命中（未绑定邮箱的）管理员账号。'''
+    user = User.query.filter_by(email=identifier).first()
+    if user is None and identifier.strip().lower() == ADMIN_ALIAS:
+        user = User.query.filter(
+            User.is_admin.is_(True), User.email == ''
+        ).first()
+    return user
+
+
 def cmd_passwd(args) -> int:
-    email = args.email.strip()
-    user = User.query.filter_by(email=email).first()
+    identifier = args.email.strip()
+    user = _find_user(identifier)
     if user is None:
-        print(f'错误：用户不存在: {email}', file=sys.stderr)
+        print(f'错误：用户不存在: {identifier}', file=sys.stderr)
         return 1
 
     password = args.password or _read_password()
     _validate_password(password, args.min_password_length)
     user.set_password(password)
+    # 重置后的密码视为“待用户确认”的密码：下次登录仍要求再改一次
+    # A reset password still counts as initial: force another change at login
+    user.must_change_password = True
     db.session.commit()
-    print(f'已更新密码: {user.email}')
+    print(f'已更新密码: {user.email or ADMIN_ALIAS}（下次登录将要求再次修改）')
     print('提示：已有 session 仍可能在有效期内；如怀疑泄露，请同时轮换 OPS_WIKI_SECRET_KEY 并重启。')
     return 0
 

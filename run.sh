@@ -69,8 +69,12 @@ TUNNEL_START_FILE="${LOG_DIR}/ops-wiki-tunnel.start"
 TUNNEL_LOG="${LOG_DIR}/ops-wiki-tunnel.log"
 TUNNEL_URL_FILE="${LOG_DIR}/ops-wiki-tunnel.url"
 
-# 默认只监听 loopback；所有公网访问统一经 cloudflared
-# Loopback only by default; all public access goes through cloudflared
+# 监听地址由 .env 的 OPS_WIKI_HOST 决定（代码默认 127.0.0.1）。
+# 当前云服务器部署按用户要求绑 0.0.0.0，便于从家庭网络直接访问；
+# 访问安全由云安全组 / 强口令 / HTTPS 承担，不要擅自改回 loopback。
+# The bind address comes from OPS_WIKI_HOST (code default 127.0.0.1). The current
+# cloud deployment intentionally binds 0.0.0.0 so the owner can reach it from
+# home; perimeter security is handled by the cloud security group / TLS.
 HOST="${OPS_WIKI_HOST:-127.0.0.1}"
 PORT="${OPS_WIKI_PORT:-5100}"
 MODE="${OPS_WIKI_MODE:-gunicorn}"

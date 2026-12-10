@@ -91,6 +91,9 @@ const Tree = (() => {
   function renderTree() {
     if (!treeData || treeData.length === 0) {
       TREE_CONTAINER.innerHTML = '<div class="tree-placeholder"><span data-i18n="sidebar.empty">No documents</span><br><span style="opacity:0.6" data-i18n="editor.rightClickAdd">Right-click here to add</span></div>';
+      // 占位文案带 data-i18n，但此处重新写入 DOM 后需要再翻译一次
+      // The placeholder carries data-i18n keys; re-apply them after rewriting the DOM
+      I18n.apply(TREE_CONTAINER);
       return;
     }
 
@@ -851,7 +854,7 @@ const Tree = (() => {
         showToast(I18n.t('tree.noPermissionView'), 'error');
       }
       if (typeof WikiEditor !== 'undefined') {
-        WikiEditor.loadContent(id, node.content || '', node.grantees || [], node.is_owner, node.locked, node.unlocked);
+        WikiEditor.loadContent(id, node.content || '', node.grantees || [], node.is_owner, node.locked, node.unlocked, node.title);
       }
     } catch (e) {
       showToast(I18n.t('tree.loadContentFailed'), 'error');

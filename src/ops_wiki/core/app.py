@@ -134,6 +134,24 @@ def create_app() -> Flask:
             return jsonify({'error': 'API 密钥仅有只读权限'}), 403
         return None
 
+    # 初始密码账号只允许改密/登出等必要写操作：防止持有默认密码的脚本绕过前端的强制改密
+    # Accounts still on the initial password may only change it or log out; this
+    # stops scripted clients from bypassing the forced-change dialog
+    @app.before_request
+    def _enforce_initial_password_change():
+        if request.method in ('GET', 'HEAD', 'OPTIONS'):
+            return None
+        _ = current_user.get_id()
+        if getattr(g, 'auth_via_api_key', False):
+            return None
+        if not getattr(current_user, 'must_change_password', False):
+            return None
+        # 改密、登出、重新登录本身必须放行（重新认证不产生额外权限）
+        # Allow change-password, logout and re-login (re-auth grants nothing extra)
+        if request.endpoint in ('auth.change_password', 'auth.logout', 'auth.login'):
+            return None
+        return jsonify({'error': '请先修改初始密码'}), 403
+
     # 全局 CSRF 防线：所有非安全方法必须来自同源（浏览器跨站 POST 会带 Origin）
     # Global CSRF defense: every unsafe method must be same-origin (browsers send Origin)
     @app.before_request
@@ -202,6 +220,9 @@ def create_app() -> Flask:
         # 兼容旧库：逐列补齐缺失字段（SQLite 不支持一次 ALTER 多列）
         # Backfill missing columns on old databases (one ALTER per column)
         _migrate_schema()
+        # 空库自动引导管理员；已有管理员则不做任何处理（幂等）
+        # Bootstrap the admin on an empty DB; no-op when an admin already exists
+        _bootstrap_admin()
         # 语义检索相关表（与业务表同库）
         # Semantic-search tables, stored in the same database as the business data
         _init_vector_schema()
@@ -250,23 +271,67 @@ def _init_vector_schema() -> None:
                        exc_info=True)
 
 
-# 旧库迁移：为已存在的 node 表补齐文章锁定相关字段
-# Migrate old databases: add the article-lock columns to an existing node table
+# 旧库迁移：为已存在的表逐列补齐缺失字段
+# Migrate old databases: add missing columns to existing tables one by one
 def _migrate_schema() -> None:
     from sqlalchemy import inspect as sa_inspect
     inspector = sa_inspect(db.engine)
-    if 'node' not in inspector.get_table_names():
-        return
-    existing = {c['name'] for c in inspector.get_columns('node')}
+    table_names = set(inspector.get_table_names())
     migrations = {
-        'is_locked': 'BOOLEAN NOT NULL DEFAULT 0',
-        'lock_password_hash': 'TEXT',
-        'api_hidden': 'BOOLEAN NOT NULL DEFAULT 0',
+        'node': {
+            'is_locked': 'BOOLEAN NOT NULL DEFAULT 0',
+            'lock_password_hash': 'TEXT',
+            'api_hidden': 'BOOLEAN NOT NULL DEFAULT 0',
+        },
+        'user': {
+            'must_change_password': 'BOOLEAN NOT NULL DEFAULT 0',
+            'last_login_at': 'DATETIME',
+        },
     }
-    for col, ddl in migrations.items():
-        if col not in existing:
-            with db.engine.begin() as conn:
-                conn.execute(db.text(f'ALTER TABLE node ADD COLUMN {col} {ddl}'))
+    for table, columns in migrations.items():
+        if table not in table_names:
+            continue
+        existing = {c['name'] for c in inspector.get_columns(table)}
+        for col, ddl in columns.items():
+            if col not in existing:
+                with db.engine.begin() as conn:
+                    conn.execute(db.text(f'ALTER TABLE {table} ADD COLUMN {col} {ddl}'))
+
+
+# 空库引导：不存在管理员时自动创建 admin 账号（初始密码 123456，首次登录强制修改），
+# 并为所有用户幂等预置只读 API Key；已有管理员时只补齐缺失的 API Key
+# Bootstrap: when no admin exists, create one (initial password, forced change at
+# first login) and idempotently provision a read-only API key for every user
+def _bootstrap_admin() -> None:
+    from ..models import User
+    from ..services.api_key import ensure_default_key
+    from ..services.users import (
+        ADMIN_ALIAS,
+        ADMIN_NICKNAME,
+        DEFAULT_PASSWORD,
+        provision_user,
+    )
+
+    admin = User.query.filter_by(is_admin=True).first()
+    if admin is None:
+        admin = provision_user(
+            email='',
+            password=DEFAULT_PASSWORD,
+            nickname=ADMIN_NICKNAME,
+            is_admin=True,
+            is_active=True,
+            must_change_password=True,
+        )
+        db.session.commit()
+        logger.warning(
+            '已自动创建引导管理员（%s / %s），请尽快登录并修改密码 / '
+            'bootstrapped admin account created; log in and change the password ASAP',
+            ADMIN_ALIAS, DEFAULT_PASSWORD,
+        )
+    # 存量用户可能还没有 API Key（旧版本注册的账号）：逐个幂等补齐
+    # Users from older versions may not have a key yet; backfill idempotently
+    for user in User.query.all():
+        ensure_default_key(user)
 
 
 # 生产环境请用 gunicorn/uWSGI，不要把 debug 开在 0.0.0.0 上

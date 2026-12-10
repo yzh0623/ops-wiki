@@ -105,6 +105,7 @@ const ImageFix = (() => {
           node.is_owner,
           node.locked,
           node.unlocked,
+          node.title,
         );
       }
     } catch (_) {}

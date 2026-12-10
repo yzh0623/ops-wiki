@@ -20,6 +20,14 @@ class User(db.Model, UserMixin):
     nickname = db.Column(db.String(80))
     is_active = db.Column(db.Boolean, default=False)
     is_admin = db.Column(db.Boolean, default=False)
+    # 密码仍是初始密码（引导 admin / 管理员新建用户 / 重置密码）时为 True，
+    # 登录后必须先完成修改才能使用系统
+    # True while the password is still the initial one (bootstrapped admin, users
+    # created by an admin, or after a reset); a change is forced after login
+    must_change_password = db.Column(db.Boolean, default=False)
+    # 最近一次成功登录时间；引导 admin 在首次登录前为 None
+    # Last successful login; None until the bootstrapped admin logs in for the first time
+    last_login_at = db.Column(db.DateTime, nullable=True)
     rsa_public_key = db.Column(db.Text, default='')
     rsa_private_key = db.Column(db.Text, default='')
     created_at = db.Column(db.DateTime, default=datetime.utcnow)

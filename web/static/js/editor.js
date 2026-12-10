@@ -1,23 +1,46 @@
-/* Ops Wiki — Split editor: Markdown textarea + HTML preview (marked.js) with draggable divider & snap */
+/* Ops Wiki — Editor 2.0: title bar + block-level WYSIWYG editing.
+ *
+ * 设计 / Design:
+ *   - 文档按空行切成「块」（代码围栏与 $$ 公式内部的空行不切）；
+ *     The document is split into blocks on blank lines (blank lines inside
+ *     fenced code and $$ math are preserved).
+ *   - 每一块单独解析 / 消毒 / 渲染：某一块出错只影响该块，不再影响整页。
+ *     Each block is parsed/sanitised/rendered on its own: a broken block only
+ *     hurts itself, never the whole page.
+ *   - 点击某块 → 该块变成纯文本编辑框；回车或失焦 → 立即渲染回 HTML。
+ *     Click a block to edit its raw Markdown; Enter or blur renders it back.
+ *   - 保存 / 自动保存 / 锁定 / 分享 / 高亮搜索管线保持不变（Markdown 源写入
+ *     隐藏的 textarea，对外接口与旧版一致）。
+ *     The save/autosave/lock/share/highlight pipelines are unchanged; the
+ *     Markdown source lives in a hidden textarea, so the public API stays the same.
+ */
 
 const WikiEditor = (() => {
   let currentNodeId = null;
   let isDirty = false;
   let isOwner = false;
-  let currentLocked = false;  // 当前加载文章是否处于锁定状态 / whether the loaded article is locked
-  let unlockedViewing = false; // 是否已输入正确密码、临时解锁查看（仅此状态下才提供「解除锁定」选项） / temporarily unlocked after a correct password; only then is "remove lock" offered
+  let currentLocked = false;   // 当前加载文章是否处于锁定状态 / whether the loaded article is locked
+  let unlockedViewing = false; // 是否已输入正确密码、临时解锁查看 / temporarily unlocked after a correct password
   let contentBackup = '';
-  let saveIndicatorToken = 0;   // 用于取消过期提示的淡出 / invalidates an older fade-out of the save indicator
+  let saveIndicatorToken = 0;  // 用于取消过期提示的淡出 / invalidates an older fade-out of the save indicator
   let saveIndicatorTimer = null;
-  let autoSaveTimer = null;     // 停止修改后自动保存的定时器 / timer that autosaves once editing stops
+  let autoSaveTimer = null;    // 停止修改后自动保存的定时器 / timer that autosaves once editing stops
+  let currentTitle = '';       // 当前标题（编辑区顶部） / the current title shown above the editor
 
-  const MARKDOWN_EDITOR = document.getElementById('markdown-editor');
-  const HTML_PREVIEW = document.getElementById('html-preview');
+  // ─── 块模型 / Block model ───
+  const blocks = [];           // 每块的 Markdown 原文 / raw Markdown per block
+  let activeIndex = -1;        // 正在编辑的块下标（-1 表示没有） / index of the block being edited
+  let activeTextarea = null;   // 正在编辑的 textarea / the active textarea
+  let lastEditIndex = 0;       // 最近一次编辑的块，供工具栏回退定位 / last edited block
+  let savedSelectionStart = 0; // 光标位置，供工具栏按钮使用 / caret position for toolbar buttons
+  let savedSelectionEnd = 0;
+
+  const MARKDOWN_SOURCE = document.getElementById('markdown-editor');
+  const BLOCK_STACK = document.getElementById('html-preview');
+  const BLOCK_LIST = document.getElementById('block-list');
+  const TITLE_INPUT = document.getElementById('doc-title-input');
   const PLACEHOLDER = document.getElementById('editor-placeholder');
   const SPLIT_EDITOR = document.getElementById('split-editor');
-  const MARKDOWN_PANE = document.getElementById('markdown-pane');
-  const HTML_PANE = document.getElementById('html-pane');
-  const DIVIDER = document.getElementById('split-divider');
   const BTN_INSERT_IMAGE = document.getElementById('btn-insert-image');
   const SAVE_STATUS = document.getElementById('save-status');
   const READONLY_BADGE = document.getElementById('readonly-badge');
@@ -52,93 +75,20 @@ const WikiEditor = (() => {
   let hlMatchCount = 0;
   let hlMatchIndex = 0;
 
-  // 记录 textarea 失焦前的光标位置，供点击工具栏按钮后还原插入点
-  // Remember the caret before the textarea blurs so toolbar buttons can restore it
-  let savedSelectionStart = 0;
-  let savedSelectionEnd = 0;
-
-  // ─── Divider Drag & Snap ───
-  let isDragging = false;
-  let isSnappedLeft = false;  // markdown pane collapsed (HTML full)
-  let isSnappedRight = false; // html pane collapsed (Markdown full)
-  const SNAP_THRESHOLD = 20;  // pixels from edge to trigger snap
-  let splitRatio = 0.5;       // default 50/50
-
-  function applySplit() {
-    if (isSnappedLeft) {
-      MARKDOWN_PANE.style.flex = '0 0 0px';
-      MARKDOWN_PANE.style.overflow = 'hidden';
-      HTML_PANE.style.flex = '1 1 auto';
-      HTML_PANE.style.overflow = '';
-      DIVIDER.style.cursor = 'e-resize';
-    } else if (isSnappedRight) {
-      MARKDOWN_PANE.style.flex = '1 1 auto';
-      MARKDOWN_PANE.style.overflow = '';
-      HTML_PANE.style.flex = '0 0 0px';
-      HTML_PANE.style.overflow = 'hidden';
-      DIVIDER.style.cursor = 'w-resize';
-    } else {
-      MARKDOWN_PANE.style.flex = `0 0 ${splitRatio * 100}%`;
-      MARKDOWN_PANE.style.overflow = '';
-      HTML_PANE.style.flex = `0 0 ${(1 - splitRatio) * 100}%`;
-      HTML_PANE.style.overflow = '';
-      DIVIDER.style.cursor = 'col-resize';
-    }
+  function escapeHtmlEditor(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
   }
 
-  function initDividerDrag() {
-    DIVIDER.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      isDragging = true;
-      document.body.style.cursor = 'col-resize';
-      document.body.style.userSelect = 'none';
-      const overlay = document.createElement('div');
-      overlay.id = 'drag-overlay';
-      overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;z-index:9999;cursor:col-resize;';
-      document.body.appendChild(overlay);
-    });
-
-    document.addEventListener('mousemove', (e) => {
-      if (!isDragging) return;
-      const containerRect = SPLIT_EDITOR.getBoundingClientRect();
-      const x = e.clientX - containerRect.left;
-      const w = containerRect.width;
-      let ratio = x / w;
-
-      if (ratio < SNAP_THRESHOLD / w) {
-        isSnappedLeft = true;
-        isSnappedRight = false;
-        splitRatio = 0;
-      } else if (ratio > 1 - SNAP_THRESHOLD / w) {
-        isSnappedLeft = false;
-        isSnappedRight = true;
-        splitRatio = 1;
-      } else {
-        isSnappedLeft = false;
-        isSnappedRight = false;
-        splitRatio = Math.max(0.15, Math.min(0.85, ratio));
-      }
-      applySplit();
-    });
-
-    document.addEventListener('mouseup', () => {
-      if (!isDragging) return;
-      isDragging = false;
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      const overlay = document.getElementById('drag-overlay');
-      if (overlay) overlay.remove();
-    });
-  }
-
-  // ─── Markdown → HTML via marked.js ───
+  // ─── Markdown → HTML（沿用旧管线：marked + KaTeX 扩展 + DOMPurify）───
+  // ─── Markdown → HTML (same pipeline: marked + KaTeX extension + DOMPurify) ───
 
   // LaTeX 数学公式：注册 marked 扩展，借助 KaTeX 在解析阶段直接渲染。
   // LaTeX math: a marked extension renders formulas with KaTeX during parsing.
   // 该扩展运行在代码块 / 行内代码之后，因此正文中出现的 $ 不会与代码里的 $
-  // It runs after code blocks and inline code, so $ in prose never collides with $ in code,
+  // It runs after code blocks and inline code, so $ in prose never collides with $
   // 冲突；公式内部的下划线、星号等也不会被 marked 当作强调处理。
-  // and underscores or asterisks inside a formula are not treated as emphasis.
   function initMathExtension() {
     if (typeof marked === 'undefined' || marked.__mathExtInstalled) return;
     marked.use({
@@ -159,7 +109,7 @@ const WikiEditor = (() => {
                 return katex.renderToString(token.text, { displayMode: true, throwOnError: false });
               }
             } catch (e) { /* 降级为纯文本 */ }
-            return '<pre class="math-fallback">' + token.text + '</pre>';
+            return '<pre class="math-fallback">' + escapeHtmlEditor(token.text) + '</pre>';
           },
         },
         {
@@ -167,12 +117,8 @@ const WikiEditor = (() => {
           level: 'inline',
           start(src) { const i = src.indexOf('$'); return i < 0 ? undefined : i; },
           tokenizer(src) {
-            // 行内 $$ ... $$（单行展示公式）
-            // inline $$ ... $$ (single-line display formula)
             let m = /^\$\$(?!\s)([\s\S]+?)(?<!\s)\$\$/.exec(src);
             if (m) return { type: 'inlineMath', raw: m[0], text: m[1].trim(), display: true };
-            // 行内 $ ... $
-            // inline $ ... $
             m = /^\$(?!\s)((?:\\.|[^\\$])+?)(?<!\s)\$/.exec(src);
             if (m) return { type: 'inlineMath', raw: m[0], text: m[1].trim(), display: false };
           },
@@ -182,7 +128,7 @@ const WikiEditor = (() => {
                 return katex.renderToString(token.text, { displayMode: !!token.display, throwOnError: false });
               }
             } catch (e) { /* 降级为纯文本 */ }
-            return (token.display ? '$$' : '$') + token.text + (token.display ? '$$' : '$');
+            return (token.display ? '$$' : '$') + escapeHtmlEditor(token.text) + (token.display ? '$$' : '$');
           },
         },
       ],
@@ -209,22 +155,28 @@ const WikiEditor = (() => {
         safe.textContent = html;
         return '<pre class="md-fallback">' + safe.innerHTML + '</pre>';
       } catch (e) {
-        return '<p>' + I18n.t('editor.renderFailed') + '</p>';
+        return '<p>' + escapeHtmlEditor(I18n.t('editor.renderFailed')) + '</p>';
       }
     }
-    // Fallback: basic conversion
-    return (md || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+    return escapeHtmlEditor(md || '').replace(/\n/g, '<br>');
   }
 
-  // ─── Mermaid 图表渲染（marked 解析后，对 ```mermaid 代码块做后处理）───
-  // ─── Mermaid rendering: post-process ```mermaid blocks after marked parsing ───
+  // 单块渲染：任何异常都被限制在这一块内，并附带原始 Markdown 便于修复
+  // Render one block: any failure stays inside this block and shows the raw source
+  function renderBlockHtml(md) {
+    try {
+      return markdownToHtml(md);
+    } catch (_) {
+      return '<div class="block-error"><p>' + escapeHtmlEditor(I18n.t('editor.blockError')) +
+        '</p><pre>' + escapeHtmlEditor(md) + '</pre></div>';
+    }
+  }
+
+  // ─── Mermaid 图表渲染（逐块后处理，坏图只影响所在块）───
+  // ─── Mermaid rendering, post-processed per block; a broken diagram stays local ───
   let mermaidReady = false;
   let mermaidTimer = null;
 
-  // Mermaid 生成的 SVG 也必须过 DOMPurify：securityLevel 只约束 Mermaid 自身，
-  // 不能替代 HTML 注入防线；DOMPurify 缺失时返回空串让调用方 fail closed。
-  // Mermaid SVG also goes through DOMPurify; securityLevel is not an HTML-injection
-  // defense. Return an empty string when DOMPurify is missing so callers fail closed.
   function sanitizeMermaidSvg(svg) {
     if (typeof DOMPurify === 'undefined') return '';
     try {
@@ -234,24 +186,15 @@ const WikiEditor = (() => {
     }
   }
 
-  // 源码 -> 渲染结果 的缓存。重新解析 Markdown 后用它同步回填没改动的图表；
-  // 否则每次输入图表都会先退回代码块，预览随之闪烁、高度抖动、滚动位置被夹紧。
-  // source -> render result. Lets a re-parse restore untouched diagrams synchronously;
-  // otherwise every keystroke drops them back to code blocks, which flashes the pane,
-  // changes its height and clamps its scroll offset.
+  // 源码 -> 渲染结果 的缓存，避免重绘时图表闪回代码块
+  // source -> render result cache; keeps re-renders from flashing back to code blocks
   const MERMAID_CACHE = new Map();
-  const MERMAID_CACHE_MAX = 120;
+  const MERMAID_CACHE_MAX = 160;
 
   function newMermaidId() {
     return 'mmd-' + Math.random().toString(36).slice(2, 10);
   }
 
-  // mermaid.render 的第三个参数。不传它时 mermaid 会往 document.body 追加一个没有任何
-  // 样式的临时 div；本项目 body 是 flex 列布局，那个 div 就成了 flex item，渲染期间把
-  // 整个页面挤得跳一下。所以这里自带一个脱流的离屏容器，全程复用。
-  // mermaid.render's third argument. Without it mermaid appends an unstyled div to
-  // document.body; body here is a flex column, so that div becomes a flex item and
-  // squeezes the whole page for the duration of every render.
   let mermaidHost = null;
 
   function getMermaidHost() {
@@ -261,16 +204,10 @@ const WikiEditor = (() => {
       mermaidHost.style.cssText = 'position:absolute;left:-10000px;top:0;height:1px;overflow:hidden;pointer-events:none;';
       document.body.appendChild(mermaidHost);
     }
-    // 容器宽度会影响 htmlLabels 的换行，按预览宽度给一个接近真实的值
-    // The container width drives htmlLabels wrapping; match the preview width
-    mermaidHost.style.width = Math.max(320, HTML_PREVIEW.clientWidth || 800) + 'px';
+    mermaidHost.style.width = Math.max(320, (BLOCK_STACK && BLOCK_STACK.clientWidth) || 800) + 'px';
     return mermaidHost;
   }
 
-  // 用缓存结果造出替换节点。缓存里的内联 id 换成新的，
-  // 因为 mermaid 把样式写成了 #id 选择器，同页出现两条一样的图会撞 id。
-  // Build the replacement node from a cached result, re-scoping the id: mermaid scopes
-  // its CSS with #id selectors, so two identical diagrams would otherwise collide.
   function mermaidNodeFromCache(hit) {
     if (hit.svg === null) {
       const err = document.createElement('pre');
@@ -286,15 +223,13 @@ const WikiEditor = (() => {
 
   function rememberMermaidResult(src, result) {
     if (MERMAID_CACHE.size >= MERMAID_CACHE_MAX) {
-      // 简单的先进先出，避免长时间编辑把缓存撑大
-      // Plain FIFO so a long editing session cannot grow the cache without bound
       MERMAID_CACHE.delete(MERMAID_CACHE.keys().next().value);
     }
     MERMAID_CACHE.set(src, result);
   }
 
-  // 把 root 里命中缓存的图表块就地换成渲染结果，全程同步，不出现占位闪烁
-  // Synchronously swap in cached results so a re-parse never flashes placeholders
+  // 同步回填缓存中的图表，避免重绘时闪烁
+  // Synchronously restore cached diagrams to avoid flashing on re-render
   function restoreMermaidFromCache(root) {
     if (!root) return;
     root.querySelectorAll('pre > code.language-mermaid').forEach((codeEl) => {
@@ -305,29 +240,19 @@ const WikiEditor = (() => {
     });
   }
 
-  function scheduleMermaid() {
-    if (typeof mermaid === 'undefined') return;
+  function scheduleMermaidFor(root) {
+    if (typeof mermaid === 'undefined' || !root) return;
     if (mermaidTimer) clearTimeout(mermaidTimer);
     // 轻微防抖，避免连续输入时反复重绘大图
-    // Small debounce so large diagrams are not redrawn on every keystroke
-    mermaidTimer = setTimeout(() => renderMermaidNow(HTML_PREVIEW), 180);
+    mermaidTimer = setTimeout(() => renderMermaidNow(root), 180);
   }
 
-  // 把代码块换成渲染结果（占位块可能已经因为重新解析而脱离文档）
-  // Swap a placeholder for its render result; the placeholder may already be detached
-  function swapMermaidBlock(pre, node) {
-    if (!pre.parentNode) return;
-    withScrollSyncHeld(() => pre.replaceWith(node));
-  }
-
-  // 串行渲染：共用同一个离屏容器，同一时刻只有一张图在渲染，彼此不会互相干扰；
-  // 文档里图表多时也不会一次性打满 CPU。
-  // Render one diagram at a time through a shared off-screen host, so concurrent
-  // renders cannot interfere with each other and many diagrams do not spike the CPU.
+  // 串行渲染：共用同一个离屏容器，同一时刻只有一张图在渲染
+  // Sequential rendering through one off-screen host: one diagram at a time
   async function renderMermaidNow(root) {
-    if (typeof mermaid === 'undefined' || !root) return;
-    const blocks = Array.from(root.querySelectorAll('pre > code.language-mermaid'));
-    if (!blocks.length) return;
+    if (typeof mermaid === 'undefined' || !root || !root.isConnected) return;
+    const blocksToRender = Array.from(root.querySelectorAll('pre > code.language-mermaid'));
+    if (!blocksToRender.length) return;
     if (!mermaidReady) {
       try {
         mermaid.initialize({
@@ -335,15 +260,22 @@ const WikiEditor = (() => {
           securityLevel: 'antiscript',
           theme: 'base',
           fontFamily: 'inherit',
+          // 使用 SVG 文本标签（而不是 foreignObject 里的 HTML）：DOMPurify 会
+          // 清掉 foreignObject 内容，节点文字会整块消失；文本标签能通过消毒。
+          // 顶层 htmlLabels 是当前版本的生效开关，flowchart 层同时设置以兼容。
+          // Use SVG text labels instead of HTML inside foreignObject: DOMPurify
+          // strips foreignObject content (node labels vanish); text labels pass
+          // sanitisation. The top-level key is the effective switch in this
+          // version; the flowchart-level one is kept for compatibility.
+          htmlLabels: false,
+          flowchart: { htmlLabels: false },
         });
       } catch (e) { /* 忽略初始化错误 */ }
       mermaidReady = true;
     }
     const host = getMermaidHost();
-    for (const codeEl of blocks) {
+    for (const codeEl of blocksToRender) {
       const pre = codeEl.parentElement;
-      // 命中缓存、已被同步回填的块此时已脱离文档
-      // Blocks already restored from cache are detached by now
       if (!pre || !pre.isConnected) continue;
       const src = codeEl.textContent;
       const id = newMermaidId();
@@ -356,199 +288,682 @@ const WikiEditor = (() => {
         const box = document.createElement('div');
         box.className = 'mermaid-block';
         box.innerHTML = safeSvg;
-        swapMermaidBlock(pre, box);
+        if (pre.parentNode) pre.replaceWith(box);
       } catch (_) {
-        // 坏图的结果也缓存，避免每次输入都重复解析同一份语法错误
-        // Cache failures too, so a broken diagram is not re-parsed on every keystroke
         rememberMermaidResult(src, { id: null, svg: null, src });
         const err = document.createElement('pre');
         err.className = 'mermaid-error';
         err.textContent = I18n.t('editor.mermaidFailed') + '\n' + src;
-        swapMermaidBlock(pre, err);
+        if (pre.parentNode) pre.replaceWith(err);
       }
     }
   }
 
-  // 重绘预览：命中缓存的图表同步回填，滚动同步期间挂起（见 withScrollSyncHeld）
-  // Repaint the pane: cached diagrams are restored synchronously, with the scroll sync
-  // held for the duration (see withScrollSyncHeld)
-  function paintPreview(html) {
-    withScrollSyncHeld(() => {
-      HTML_PREVIEW.innerHTML = html;
-      restoreMermaidFromCache(HTML_PREVIEW);
+  // ─── 块切分 / Block splitting ───
+
+  // 按空行切块；代码围栏（``` / ~~~）与独立 $$ 行内部不切
+  // Split on blank lines, never inside fenced code or a standalone $$ math block
+  function splitIntoBlocks(md) {
+    const text = String(md || '').replace(/\r\n?/g, '\n');
+    if (!text.trim()) return [''];
+    const out = [];
+    let cur = [];
+    let fence = '';      // 当前代码围栏标记 / current fence marker
+    let inMathBlock = false;
+    for (const line of text.split('\n')) {
+      const fenceMatch = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+      if (fenceMatch) {
+        const ch = fenceMatch[1][0];
+        if (!fence) fence = ch;
+        else if (fence === ch) fence = '';
+      }
+      if (!fence && /^\s*\$\$\s*$/.test(line)) inMathBlock = !inMathBlock;
+      const blank = !line.trim();
+      if (!fence && !inMathBlock && blank) {
+        if (cur.length) { out.push(cur.join('\n')); cur = []; }
+        continue;
+      }
+      cur.push(line);
+    }
+    if (cur.length) out.push(cur.join('\n'));
+    return out.length ? out : [''];
+  }
+
+  // 序列化回整篇 Markdown（含正在编辑的块；空块不写入）
+  // Serialise the whole document (including the active block; empty blocks dropped)
+  function serializedContent() {
+    const list = blocks.slice();
+    if (activeIndex >= 0 && activeTextarea) list[activeIndex] = activeTextarea.value;
+    return list.filter((b) => String(b || '').trim() !== '').join('\n\n');
+  }
+
+  function syncSource() {
+    MARKDOWN_SOURCE.value = serializedContent();
+  }
+
+  function blockElement(index) {
+    return BLOCK_LIST.querySelector('.doc-block[data-index="' + index + '"]');
+  }
+
+  function reindexBlocks() {
+    const els = BLOCK_LIST.querySelectorAll('.doc-block');
+    els.forEach((el, i) => { el.dataset.index = String(i); });
+  }
+
+  function renderAllBlocks() {
+    BLOCK_LIST.innerHTML = '';
+    blocks.forEach((md, i) => {
+      const el = document.createElement('div');
+      el.className = 'doc-block';
+      el.dataset.index = String(i);
+      paintBlock(el, md);
+      BLOCK_LIST.appendChild(el);
     });
+    syncSource();
+    scheduleMermaidFor(BLOCK_LIST);
   }
 
-  function syncHtmlPreview() {
-    const md = MARKDOWN_EDITOR.value || '';
-    paintPreview(markdownToHtml(md));
-    scheduleMermaid();
+  function markDirty() {
+    if (!currentNodeId) return;
+    isDirty = true;
+    scheduleAutoSave();
   }
 
-  // ─── Bidirectional Scroll Sync ───
+  // ─── 块内编辑 / Editing a block ───
 
-  let isScrollSyncing = false;  // 防止循环触发 / guards against feedback loops
-  let scrollSyncHold = false;   // 内容重绘期间挂起同步 / suspends sync while content is rebuilt
-
-  // 预览内容被整体替换、或被图表渲染结果替换时，内容高度会变、scrollTop 会被浏览器夹紧；
-  // 夹紧产生的 scroll 事件会被 syncScrollFromHtml 按新比例同步给编辑区，表现就是
-  // 「每输入一个字编辑区跳一下」。所以重绘期间挂起同步，并在同一帧内把滚动位置恢复回去。
-  // Any wholesale replacement of the pane's content changes its height and clamps
-  // scrollTop; the resulting scroll event would be synced onto the editor by ratio,
-  // which is the "editor jumps on every keystroke" symptom. Hold the sync across the
-  // mutation and put the offset back within the same frame.
-  function withScrollSyncHeld(mutate) {
-    const keepTop = HTML_PREVIEW.scrollTop;
-    scrollSyncHold = true;
-    try {
-      mutate();
-    } finally {
-      HTML_PREVIEW.scrollTop = keepTop;
-      requestAnimationFrame(() => { scrollSyncHold = false; });
-    }
+  function autosizeTextarea(ta) {
+    ta.style.height = 'auto';
+    ta.style.height = Math.max(24, ta.scrollHeight) + 'px';
   }
 
-  function syncScrollFromMarkdown() {
-    if (isScrollSyncing || scrollSyncHold) return;
-    isScrollSyncing = true;
-
-    const md = MARKDOWN_EDITOR;
-    const html = HTML_PREVIEW;
-
-    // 按滚动比例同步
-    // Sync by scroll ratio
-    const mdMax = md.scrollHeight - md.clientHeight;
-    const htmlMax = html.scrollHeight - html.clientHeight;
-
-    if (mdMax <= 0 || htmlMax <= 0) {
-      isScrollSyncing = false;
-      return;
-    }
-
-    const ratio = md.scrollTop / mdMax;
-    html.scrollTop = ratio * htmlMax;
-
-    requestAnimationFrame(() => { isScrollSyncing = false; });
+  function setCaret(ta, pos) {
+    const p = Math.max(0, Math.min(ta.value.length, pos));
+    ta.setSelectionRange(p, p);
+    savedSelectionStart = savedSelectionEnd = p;
   }
 
-  function syncScrollFromHtml() {
-    if (isScrollSyncing || scrollSyncHold) return;
-    isScrollSyncing = true;
-
-    const md = MARKDOWN_EDITOR;
-    const html = HTML_PREVIEW;
-
-    const mdMax = md.scrollHeight - md.clientHeight;
-    const htmlMax = html.scrollHeight - html.clientHeight;
-
-    if (mdMax <= 0 || htmlMax <= 0) {
-      isScrollSyncing = false;
-      return;
-    }
-
-    const ratio = html.scrollTop / htmlMax;
-    md.scrollTop = ratio * mdMax;
-
-    requestAnimationFrame(() => { isScrollSyncing = false; });
-  }
-
-  function initScrollSync() {
-    MARKDOWN_EDITOR.addEventListener('scroll', syncScrollFromMarkdown);
-    HTML_PREVIEW.addEventListener('scroll', syncScrollFromHtml);
-  }
-
-  // ─── Back to top (editing area) ───
-  // 仅在任一窗格滚动超过阈值后显示「回到顶部」按钮（渐进式显隐，减少干扰）
-  // Show the back-to-top button only after scrolling past a threshold
-  function updateScrollTopBtn() {
-    if (!BTN_SCROLL_TOP) return;
-    const scrolled = MARKDOWN_EDITOR.scrollTop > 120 || HTML_PREVIEW.scrollTop > 120;
-    BTN_SCROLL_TOP.classList.toggle('is-visible', scrolled);
-  }
-
-  function scrollEditorToTop() {
-    if (!BTN_SCROLL_TOP) return;
-    // 所有者：Markdown 窗格可见，滚动它即可，滚动同步会带动 HTML 预览；
-    // Owner: the Markdown pane is visible, so scroll it and sync drives the preview;
-    // 非所有者：仅 HTML 预览可滚动，直接滚动预览。
-    // Non-owner: only the HTML preview scrolls.
-    const mdVisible = MARKDOWN_PANE.style.display !== 'none';
-    if (mdVisible) {
-      MARKDOWN_EDITOR.scrollTo({ top: 0, behavior: 'smooth' });
+  // 结束当前编辑并渲染回 HTML；返回是否提交了改动
+  // Finish editing and render back to HTML; returns whether anything changed
+  function commitActive() {
+    if (activeIndex < 0 || !activeTextarea) return false;
+    const index = activeIndex;
+    const ta = activeTextarea;
+    const md = ta.value.replace(/[ \t]+$/gm, '').replace(/\s+$/, '');
+    const el = blockElement(index);
+    activeIndex = -1;
+    activeTextarea = null;
+    if (!el) { syncSource(); return false; }
+    const prev = blocks[index];
+    let changed = md !== prev;
+    if (!md && blocks.length > 1) {
+      blocks.splice(index, 1);
+      el.remove();
+      reindexBlocks();
+      changed = true;
     } else {
-      HTML_PREVIEW.scrollTo({ top: 0, behavior: 'smooth' });
+      blocks[index] = md;
+      el.classList.remove('is-editing');
+      paintBlock(el, md);
+      scheduleMermaidFor(el);
     }
-    updateScrollTopBtn();
+    syncSource();
+    if (changed) markDirty();
+    return changed;
   }
 
-  function initScrollTopBtn() {
-    if (!BTN_SCROLL_TOP) return;
-    MARKDOWN_EDITOR.addEventListener('scroll', updateScrollTopBtn);
-    HTML_PREVIEW.addEventListener('scroll', updateScrollTopBtn);
-    BTN_SCROLL_TOP.addEventListener('click', scrollEditorToTop);
+  // 放弃编辑（Esc）：恢复原文
+  // Abandon the edit (Esc) and restore the original block
+  function cancelActive() {
+    if (activeIndex < 0 || !activeTextarea) return;
+    const index = activeIndex;
+    const el = blockElement(index);
+    activeIndex = -1;
+    activeTextarea = null;
+    if (el) {
+      el.classList.remove('is-editing');
+      paintBlock(el, blocks[index] || '');
+      scheduleMermaidFor(el);
+    }
+    syncSource();
+    if (getContent() === contentBackup) isDirty = false;
   }
 
-  // ─── Textarea input handler ───
+  function canEdit() {
+    return !!(currentNodeId && isOwner);
+  }
 
-  function init() {
-    // 输入即标记为有改动，并安排“停止修改 1 分钟后”的后台自动保存
-    // Any input marks the buffer dirty and schedules an autosave one minute after typing stops
-    MARKDOWN_EDITOR.addEventListener('input', () => {
+  function beginEdit(index, caret) {
+    if (!canEdit()) return;
+    if (activeIndex === index) return;
+    // 先记住目标元素：提交其它块时可能删除空块并改变下标
+    // Remember the target element first: committing another block may delete an
+    // empty block and shift every index
+    const targetEl = blockElement(index);
+    commitActive();
+    const el = (targetEl && targetEl.isConnected)
+      ? targetEl
+      : blockElement(Math.min(Math.max(0, index), Math.max(0, blocks.length - 1)));
+    if (!el) return;
+
+    activeIndex = Number(el.dataset.index);
+    lastEditIndex = activeIndex;
+    el.classList.add('is-editing');
+    el.innerHTML = '';
+
+    const ta = document.createElement('textarea');
+    ta.className = 'block-source';
+    ta.spellcheck = false;
+    ta.value = blocks[activeIndex] || '';
+    el.appendChild(ta);
+    activeTextarea = ta;
+    autosizeTextarea(ta);
+    bindBlockTextarea(ta);
+    ta.focus();
+    const pos = caret === 'end'
+      ? ta.value.length
+      : (typeof caret === 'number' ? caret : 0);
+    setCaret(ta, pos);
+    // 让编辑中的块保持在可视区域内
+    // Keep the block being edited inside the viewport
+    ta.scrollIntoView({ block: 'nearest' });
+  }
+
+  function bindBlockTextarea(ta) {
+    ta.addEventListener('input', () => {
+      autosizeTextarea(ta);
       if (currentNodeId) {
-        isDirty = true;
-        syncHtmlPreview();
-        scheduleAutoSave();
+        syncSource();
+        markDirty();
       }
     });
 
-    // Tab key support in textarea
-    MARKDOWN_EDITOR.addEventListener('keydown', (e) => {
-      if (e.key === 'Tab') {
+    ta.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+
+      if (e.key === 'Escape') {
         e.preventDefault();
-        const start = MARKDOWN_EDITOR.selectionStart;
-        const end = MARKDOWN_EDITOR.selectionEnd;
-        MARKDOWN_EDITOR.value = MARKDOWN_EDITOR.value.substring(0, start) + '  ' + MARKDOWN_EDITOR.value.substring(end);
-        MARKDOWN_EDITOR.selectionStart = MARKDOWN_EDITOR.selectionEnd = start + 2;
+        cancelActive();
         return;
       }
-      // 快捷键：Ctrl/Cmd + B 加粗，Ctrl/Cmd + I 斜体
-      // Shortcuts: Ctrl/Cmd+B bold, Ctrl/Cmd+I italic
+
+      // 行首退格：与上一块合并（等于删除上一行与这一行之间的换行）
+      // Backspace at the start of a block: merge with the previous block,
+      // equivalent to deleting the line break between the two lines
+      if (e.key === 'Backspace' && ta.selectionStart === 0 && ta.selectionEnd === 0) {
+        if (mergeWithPrevious()) e.preventDefault();
+        return;
+      }
+      // 行尾 Delete：把下一块并进来
+      // Delete at the end of a block pulls the next block in
+      if (e.key === 'Delete'
+        && ta.selectionStart === ta.value.length
+        && ta.selectionEnd === ta.value.length) {
+        if (mergeWithNext()) e.preventDefault();
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const start = ta.selectionStart;
+        ta.value = ta.value.slice(0, start) + '  ' + ta.value.slice(ta.selectionEnd);
+        setCaret(ta, start + 2);
+        autosizeTextarea(ta);
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) {
         e.preventDefault();
         applyMarkdownFormat('bold');
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'i' || e.key === 'I')) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'i' || e.key === 'I')) {
         e.preventDefault();
         applyMarkdownFormat('italic');
+        return;
       }
+
+      // 回车：换行到下一块，同时固化当前块内容
+      // Enter: break to the next block and freeze the current content
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        splitActiveBlock();
+        return;
+      }
+
+      // Shift+回车：块内软换行（不固化），用于列表 / 代码等需要多行的结构
+      // Shift+Enter keeps a soft line break inside the block (lists, code, ...)
     });
 
-    initImageInsert();
-    initMarkdownToolbar();
-    initSelectionTracking();
-    initLockUI();
-    initScrollTopBtn();
+    ta.addEventListener('keyup', () => {
+      savedSelectionStart = ta.selectionStart;
+      savedSelectionEnd = ta.selectionEnd;
+    });
+    ta.addEventListener('mouseup', () => {
+      savedSelectionStart = ta.selectionStart;
+      savedSelectionEnd = ta.selectionEnd;
+    });
+    ta.addEventListener('select', () => {
+      savedSelectionStart = ta.selectionStart;
+      savedSelectionEnd = ta.selectionEnd;
+    });
+    ta.addEventListener('blur', () => { commitActive(); });
+
+    // 粘贴：图片→上传插入；Markdown 文本→就地渲染成块；Ctrl/Cmd+Shift+V 保持源码
+    // Paste: images upload; Markdown text is rendered into blocks at once;
+    // Ctrl/Cmd+Shift+V keeps the raw text instead
+    ta.addEventListener('paste', async (e) => {
+      if (!canEdit()) return;
+      const data = e.clipboardData || window.clipboardData;
+      if (!data) return;
+      const imgs = [];
+      if (data.items) {
+        for (const it of data.items) {
+          if (it.type && it.type.startsWith('image/')) {
+            const f = it.getAsFile();
+            if (f) imgs.push(f);
+          }
+        }
+      }
+      if (imgs.length) {
+        e.preventDefault();
+        savedSelectionStart = ta.selectionStart;
+        savedSelectionEnd = ta.selectionEnd;
+        await uploadAndInsertImages(imgs, ta);
+        return;
+      }
+      if (e.shiftKey) return; // 纯文本粘贴模式，交给浏览器 / plain paste stays raw
+      const text = data.getData ? data.getData('text/plain') : '';
+      if (!text || !text.trim()) return;
+      e.preventDefault();
+      insertPastedMarkdown(text, ta);
+    });
+    ta.addEventListener('dragover', (e) => {
+      if (canEdit()) e.preventDefault();
+    });
+    ta.addEventListener('drop', async (e) => {
+      if (!canEdit()) return;
+      const dt = e.dataTransfer;
+      if (!dt) return;
+      const imgs = [...dt.files].filter((f) => f.type && f.type.startsWith('image/'));
+      if (imgs.length) {
+        e.preventDefault();
+        savedSelectionStart = ta.selectionStart;
+        savedSelectionEnd = ta.selectionEnd;
+        await uploadAndInsertImages(imgs, ta);
+      }
+    });
   }
 
-  // 记录光标位置，点击工具栏按钮时 textarea 会失焦，需在 blur 前保存
-  // Record the caret: toolbar clicks blur the textarea, so capture it before blur
-  function initSelectionTracking() {
-    const save = () => {
-      savedSelectionStart = MARKDOWN_EDITOR.selectionStart;
-      savedSelectionEnd = MARKDOWN_EDITOR.selectionEnd;
+  // 粘贴 Markdown：在光标处切分当前块，粘贴内容按块渲染，末尾留一个可继续输入的光标
+  // Paste Markdown: split at the caret, render the pasted content as blocks,
+  // and leave a caret-ready empty block afterwards
+  function insertPastedMarkdown(text, ta) {
+    const raw = String(text || '').replace(/\r\n?/g, '\n');
+    if (!raw.trim()) return false;
+    const pasted = splitIntoBlocks(raw).map((b) => b.replace(/\s+$/, ''));
+    while (pasted.length && !pasted[0].trim()) pasted.shift();
+    while (pasted.length && !pasted[pasted.length - 1].trim()) pasted.pop();
+    if (!pasted.length) return false;
+
+    const editing = (ta && activeIndex >= 0) ? { index: activeIndex, ta } : null;
+    let left = '';
+    let right = '';
+    if (editing) {
+      const caret = editing.ta.selectionStart;
+      const end = editing.ta.selectionEnd;
+      left = editing.ta.value.slice(0, caret).replace(/[ \t]+$/gm, '').replace(/\s+$/, '');
+      right = editing.ta.value.slice(end).replace(/^\s+/, '');
+    }
+
+    const head = editing ? blocks.slice(0, editing.index) : blocks.slice();
+    while (head.length && !String(head[head.length - 1] || '').trim()) head.pop();
+    const result = head.slice();
+    if (left) result.push(left);
+    result.push(...pasted);
+    const caretIndex = result.length;
+    result.push(right || '');
+
+    activeIndex = -1;
+    activeTextarea = null;
+    blocks.length = 0;
+    result.forEach((b) => blocks.push(String(b)));
+    const keepScroll = BLOCK_STACK.scrollTop;
+    renderAllBlocks();
+    BLOCK_STACK.scrollTop = keepScroll;
+    markDirty();
+    beginEdit(caretIndex, 'start');
+    return true;
+  }
+
+  // 回车：在光标处切分当前块——左半立即固化渲染，右半成为下一块继续编辑
+  // Enter splits at the caret: the left half is frozen and rendered, the right
+  // half becomes the next block and keeps editing
+  function splitActiveBlock() {
+    if (activeIndex < 0 || !activeTextarea) return;
+    const index = activeIndex;
+    const ta = activeTextarea;
+    const raw = ta.value;
+    const caret = ta.selectionStart;
+    const left = raw.slice(0, caret).replace(/[ \t]+$/gm, '').replace(/\s+$/, '');
+    const right = raw.slice(caret).replace(/^\s+/, '');
+    // 空块里的回车：留在原地继续写，不产生空块
+    // Enter inside an empty block just keeps editing, never stacks empty blocks
+    if (!left && !right) return;
+
+    activeIndex = -1;
+    activeTextarea = null;
+    const el = blockElement(index);
+    blocks[index] = left;
+    if (el) {
+      el.classList.remove('is-editing');
+      paintBlock(el, left);
+      scheduleMermaidFor(el);
+    }
+    blocks.splice(index + 1, 0, right);
+    const fresh = document.createElement('div');
+    fresh.className = 'doc-block';
+    if (el && el.parentNode) el.parentNode.insertBefore(fresh, el.nextSibling);
+    else BLOCK_LIST.appendChild(fresh);
+    reindexBlocks();
+    syncSource();
+    markDirty();
+    beginEdit(index + 1, 'start');
+  }
+
+  // ─── 行合并 / Merging adjacent blocks ───
+
+  // 代码围栏与表格不做行合并（并进去会把结构写坏）
+  // Fenced code and tables are never merged (joining would corrupt the structure)
+  function mergeableBlock(md) {
+    const text = String(md || '');
+    if (!text.trim()) return true;
+    if (/^\s{0,3}(`{3,}|~{3,})/m.test(text)) return false;
+    if (/^\s*\|/.test(text) && /\|\s*:?-{3,}/.test(text)) return false;
+    return true;
+  }
+
+  // 行首 Backspace：把当前块并到上一块末尾，光标停在接缝处
+  // Backspace at the start: merge the block into the previous one, caret at the seam
+  function mergeWithPrevious() {
+    if (activeIndex <= 0 || !activeTextarea) return false;
+    const index = activeIndex;
+    const prevIndex = index - 1;
+    const prevMd = String(blocks[prevIndex] || '');
+    if (!mergeableBlock(prevMd)) return false;
+    const ta = activeTextarea;
+    const merged = prevMd ? (prevMd + '\n' + ta.value) : ta.value;
+    const prevEl = blockElement(prevIndex);
+    if (prevEl) prevEl.remove();
+    blocks[prevIndex] = merged;
+    blocks.splice(index, 1);
+    reindexBlocks();
+    ta.value = merged;
+    activeIndex = prevIndex;
+    lastEditIndex = prevIndex;
+    setCaret(ta, prevMd ? prevMd.length : 0);
+    autosizeTextarea(ta);
+    syncSource();
+    markDirty();
+    return true;
+  }
+
+  // 行尾 Delete：把下一块并进当前块（仍在编辑，不新建 textarea）
+  // Delete at the end: pull the next block into the current one, keep editing
+  function mergeWithNext() {
+    if (activeIndex < 0 || !activeTextarea) return false;
+    const nextIndex = activeIndex + 1;
+    if (nextIndex >= blocks.length) return false;
+    const nextMd = String(blocks[nextIndex] || '');
+    if (!mergeableBlock(nextMd)) return false;
+    const ta = activeTextarea;
+    const pos = ta.value.length;
+    const nextEl = blockElement(nextIndex);
+    if (nextEl) nextEl.remove();
+    blocks[activeIndex] = nextMd ? (ta.value + '\n' + nextMd) : ta.value;
+    blocks.splice(nextIndex, 1);
+    reindexBlocks();
+    ta.value = blocks[activeIndex];
+    setCaret(ta, pos);
+    autosizeTextarea(ta);
+    syncSource();
+    markDirty();
+    return true;
+  }
+
+  // ─── 表格单元格就地编辑 / In-place table cell editing ───
+
+  // 单元格内容按行内 Markdown 解析（加粗、公式等），不显示整表源码
+  // Cell content is parsed as inline Markdown, never showing the raw table
+  function inlineMdToHtml(text) {
+    const raw = String(text || '');
+    if (!raw.trim()) return '';
+    try {
+      if (typeof marked !== 'undefined' && marked.parseInline) {
+        const html = marked.parseInline(raw);
+        if (typeof DOMPurify !== 'undefined') {
+          return DOMPurify.sanitize(html, { ADD_TAGS: ['mark'] });
+        }
+        return escapeHtmlEditor(raw);
+      }
+    } catch (_) { /* 降级为纯文本 */ }
+    return escapeHtmlEditor(raw);
+  }
+
+  // 找到块内表格在 Markdown 源码中的行区间
+  // Locate the table's line range inside the block's Markdown source
+  function tableRange(md) {
+    const lines = String(md || '').split('\n');
+    const start = lines.findIndex((l) => /^\s*\|/.test(l));
+    if (start < 0) return null;
+    let end = start;
+    while (end < lines.length && lines[end].indexOf('|') >= 0) end++;
+    if (end - start < 2) return null;
+    return { lines, start, end };
+  }
+
+  function splitCells(line) {
+    let s = String(line || '').trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|')) s = s.slice(0, -1);
+    return s.split(/(?<!\\)\|/).map((c) => c.trim());
+  }
+
+  function nextEditableCell(cell) {
+    const table = cell.closest('table');
+    if (!table) return null;
+    const all = [...table.querySelectorAll('th, td')];
+    const i = all.indexOf(cell);
+    return (i >= 0 && i + 1 < all.length) ? all[i + 1] : null;
+  }
+
+  function attachTableEditing(el) {
+    const table = el.querySelector('table');
+    if (!table) return;
+    table.querySelectorAll('th, td').forEach((cell) => {
+      cell.addEventListener('click', (e) => {
+        if (!canEdit()) return;
+        // 阻止冒泡：否则会触发整块源码编辑（密密麻麻那种）
+        // Stop propagation so the whole-block source editor does not open
+        e.preventDefault();
+        e.stopPropagation();
+        startCellEdit(cell);
+      });
+    });
+  }
+
+  function startCellEdit(cell) {
+    if (cell.querySelector('input.cell-input')) return;
+    const blockEl = cell.closest('.doc-block');
+    if (!blockEl) return;
+    const index = Number(blockEl.dataset.index);
+    const range = tableRange(blocks[index] || '');
+    if (!range) return;
+    const row = cell.parentElement.rowIndex;   // 0 = 表头行 / header row
+    const col = cell.cellIndex;
+    const lineIdx = row === 0 ? range.start : range.start + 1 + row;
+    if (lineIdx >= range.end) return;
+    const cells = splitCells(range.lines[lineIdx]);
+    const original = cells[col] != null ? cells[col] : '';
+    const originalHtml = cell.innerHTML;
+
+    cell.classList.add('is-editing-cell');
+    cell.innerHTML = '';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'cell-input';
+    input.value = original;
+    cell.appendChild(input);
+    input.focus();
+    input.select();
+
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      cell.classList.remove('is-editing-cell');
+      if (!commit) {
+        cell.innerHTML = originalHtml;
+        return;
+      }
+      const value = input.value.replace(/\|/g, '\\|').trim();
+      const cur = tableRange(blocks[index] || '');
+      const curLine = cur ? (row === 0 ? cur.start : cur.start + 1 + row) : -1;
+      if (!cur || curLine >= cur.end) {
+        cell.innerHTML = originalHtml;
+        return;
+      }
+      const cs = splitCells(cur.lines[curLine]);
+      while (cs.length <= col) cs.push('');
+      cs[col] = value;
+      cur.lines[curLine] = '| ' + cs.join(' | ') + ' |';
+      blocks[index] = cur.lines.join('\n');
+      syncSource();
+      markDirty();
+      cell.innerHTML = inlineMdToHtml(value);
     };
-    MARKDOWN_EDITOR.addEventListener('blur', save);
-    MARKDOWN_EDITOR.addEventListener('keyup', save);
-    MARKDOWN_EDITOR.addEventListener('mouseup', save);
-    MARKDOWN_EDITOR.addEventListener('select', save);
+
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        finish(true);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        finish(false);
+      } else if (ev.key === 'Tab') {
+        ev.preventDefault();
+        finish(true);
+        const next = nextEditableCell(cell);
+        if (next) startCellEdit(next);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
   }
 
-  // Markdown 格式工具栏事件绑定
-  // Bind the Markdown toolbar events
+  // 渲染一块：HTML + Mermaid 缓存回填 + 表格单元格编辑挂载（唯一入口）
+  // Paint one block: HTML + cached diagrams + table-cell editing (single entry point)
+  function paintBlock(el, md, html) {
+    el.innerHTML = (html != null) ? html : renderBlockHtml(md);
+    restoreMermaidFromCache(el);
+    attachTableEditing(el);
+  }
+
+  // 点击渲染块进入编辑（所有者）；非所有者时链接可正常点击
+  // Clicking a rendered block starts editing (owner); links still work for others
+  function onBlockClick(e) {
+    const block = e.target.closest('.doc-block');
+    if (!block) return;
+    if (!canEdit()) return;
+    const link = e.target.closest('a');
+    if (link) e.preventDefault();
+    const idx = Number(block.dataset.index);
+    if (idx === activeIndex) return;
+    beginEdit(idx, 'end');
+  }
+
+  // 点击文档空白处：若末尾块为空，直接进入编辑（白纸上点哪都能写）
+  // Clicking empty space in the page: edit the trailing empty block if any
+  function onStackClick(e) {
+    if (!canEdit() || activeIndex >= 0) return;
+    if (e.target.closest('.doc-block')) return;
+    const last = blocks.length - 1;
+    if (last < 0) return;
+    if (!String(blocks[last] || '').trim()) beginEdit(last, 'end');
+  }
+
+  // 不在编辑状态时直接粘贴：把剪贴板里的 Markdown 渲染成块追加到文末
+  // Paste while not editing: render the clipboard Markdown into blocks at the end
+  function onStackPaste(e) {
+    if (!canEdit()) return;
+    if (e.target.closest('textarea')) return;  // 编辑框内的粘贴由自身处理
+    const data = e.clipboardData || window.clipboardData;
+    const text = data && data.getData ? data.getData('text/plain') : '';
+    if (!text || !text.trim()) return;
+    e.preventDefault();
+    insertPastedMarkdown(text, null);
+  }
+
+  // ─── 标题 / Title ───
+
+  async function commitTitle() {
+    if (!currentNodeId) return;
+    if (!isOwner) { TITLE_INPUT.value = currentTitle; return; }
+    const next = (TITLE_INPUT.value || '').trim();
+    if (!next) {
+      showToast(I18n.t('admin.titleRequired'), 'error');
+      TITLE_INPUT.value = currentTitle;
+      return;
+    }
+    if (next === currentTitle) return;
+    try {
+      const res = await fetch(`/api/nodes/${currentNodeId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: next }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || I18n.t('tree.renameFailed'), 'error');
+        TITLE_INPUT.value = currentTitle;
+        return;
+      }
+      currentTitle = next;
+      showSaveIndicator(I18n.t('editor.saved'));
+      if (typeof Tree !== 'undefined' && Tree.loadTree) Tree.loadTree();
+    } catch (err) {
+      showToast(I18n.t('tree.renameFailed'), 'error');
+      TITLE_INPUT.value = currentTitle;
+    }
+  }
+
+  function initTitleInput() {
+    if (!TITLE_INPUT) return;
+    TITLE_INPUT.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        TITLE_INPUT.blur();
+      } else if (e.key === 'Escape') {
+        TITLE_INPUT.value = currentTitle;
+        TITLE_INPUT.blur();
+      }
+    });
+    TITLE_INPUT.addEventListener('blur', commitTitle);
+  }
+
+  // ─── Markdown 工具栏 / Markdown toolbar ───
+
+  // 没有正在编辑的块时，先激活最近编辑的块（或第一块）
+  // With no active block, activate the last edited one (or the first)
+  function ensureEditingTarget() {
+    if (activeTextarea) return activeTextarea;
+    if (!canEdit()) return null;
+    const idx = (lastEditIndex >= 0 && lastEditIndex < blocks.length) ? lastEditIndex : 0;
+    beginEdit(idx, 'end');
+    return activeTextarea;
+  }
+
   function initMarkdownToolbar() {
     if (!MD_TOOLBAR) return;
     MD_TOOLBAR.addEventListener('mousedown', (e) => {
-      // 防止按钮抢走 textarea 焦点导致光标丢失
-      // Keep the button from stealing focus so the caret is not lost
       const btn = e.target.closest('.md-btn');
       if (btn && !btn.disabled) e.preventDefault();
     });
@@ -564,50 +979,34 @@ const WikiEditor = (() => {
     });
   }
 
-  // 核心：对选中文本应用 Markdown 格式
-  // Core: apply Markdown formatting to the selection
   function applyMarkdownFormat(action) {
-    if (!currentNodeId || !isOwner) return;
+    if (!canEdit()) return;
+    const ta = ensureEditingTarget();
+    if (!ta) return;
 
-    // 选区策略：点击工具栏按钮时 textarea 已失焦（mousedown preventDefault 仅阻止默认失焦，
-    // Selection strategy: the textarea has already blurred by the time a toolbar
-    // 但 Chrome 在某些情况下仍会移动光标），统一使用 savedSelection（由 blur/mouseup/select 记录）
-    // button is clicked, so we always use savedSelection (recorded on blur/mouseup/select)
-    // 并优先以 savedSelection 为准恢复焦点，避免实时选区被浏览器重置。
-    // and prefer it when restoring focus, since the browser may reset the live selection.
     let start = savedSelectionStart;
     let end = savedSelectionEnd;
-
-    // 若 saved 无效（初始 0），回退到实时选区
-    // Fall back to the live selection when the saved one is invalid
     if (typeof start !== 'number' || typeof end !== 'number') {
-      start = MARKDOWN_EDITOR.selectionStart;
-      end = MARKDOWN_EDITOR.selectionEnd;
+      start = ta.selectionStart;
+      end = ta.selectionEnd;
     }
 
-    // 行级/块级格式（quote/ul/ol/task/h1-3/hr）：无选区时定位到光标所在整行
-    // Line and block formats (quote/ul/ol/task/h1-3/hr) target the caret's line when nothing is selected
+    // 行级格式无选区时作用于光标所在整行
+    // Line formats target the caret's line when nothing is selected
     const lineFormats = ['quote', 'ul', 'ol', 'task', 'h1', 'h2', 'h3', 'hr'];
     if (lineFormats.includes(action) && start === end) {
-      const valForLine = MARKDOWN_EDITOR.value;
-      const lineEnd = valForLine.indexOf('\n', start);
-      end = lineEnd === -1 ? valForLine.length : lineEnd;
+      const lineEnd = ta.value.indexOf('\n', start);
+      end = lineEnd === -1 ? ta.value.length : lineEnd;
     }
 
-    // 恢复焦点并把光标放到保存位置，确保后续 setSelectionRange 行为一致
-    // Restore focus and the caret so later setSelectionRange calls behave consistently
-    MARKDOWN_EDITOR.focus();
-    MARKDOWN_EDITOR.setSelectionRange(start, end);
+    ta.focus();
+    ta.setSelectionRange(start, end);
 
-    const val = MARKDOWN_EDITOR.value;
-    const selected = val.slice(start, end);
-
+    const val = ta.value;
     let newText = val;
     let selStart = start;
     let selEnd = end;
 
-    // 行级格式（在行首加前缀）
-    // Line-level format: prefix each line
     const linePrefixFormats = {
       quote: '> ',
       ul: '- ',
@@ -631,7 +1030,7 @@ const WikiEditor = (() => {
       const wrapped = wrapSelection(val, start, end, '`', '`', I18n.t('md.phCode'));
       newText = wrapped.text; selStart = wrapped.start; selEnd = wrapped.end;
     } else if (action === 'link') {
-      const wrapped = wrapSelection(val, start, end, '[', '](https://)', '链接文本');
+      const wrapped = wrapSelection(val, start, end, '[', '](https://)', I18n.t('md.phLink'));
       newText = wrapped.text; selStart = wrapped.start; selEnd = wrapped.end;
     } else if (action === 'h1' || action === 'h2' || action === 'h3') {
       const level = action === 'h1' ? 1 : action === 'h2' ? 2 : 3;
@@ -653,13 +1052,9 @@ const WikiEditor = (() => {
       const wrapped = wrapSelection(val, start, end, '\n```\n', '\n```\n', I18n.t('md.phCodeblock'));
       newText = wrapped.text; selStart = wrapped.start; selEnd = wrapped.end;
     } else if (action === 'hr') {
-      // 插入分割线（带前后空行）
-      // Insert a horizontal rule with blank lines around it
       const insertPos = end;
       const before = val.slice(0, insertPos);
       const after = val.slice(insertPos);
-      // 确保分割线前后各有空行：before 末尾补换行，after 开头去重换行
-      // Guarantee blank lines around the rule: add one to `before`, strip duplicates from `after`
       const needsNlBefore = before && !before.endsWith('\n') ? '\n' : '';
       let afterTrim = after;
       while (afterTrim.startsWith('\n')) afterTrim = afterTrim.slice(1);
@@ -668,19 +1063,15 @@ const WikiEditor = (() => {
       selStart = selEnd = insertPos + hr.length;
     }
 
-    MARKDOWN_EDITOR.value = newText;
-    MARKDOWN_EDITOR.setSelectionRange(selStart, selEnd);
+    ta.value = newText;
+    ta.setSelectionRange(selStart, selEnd);
     savedSelectionStart = selStart;
     savedSelectionEnd = selEnd;
-
-    // 触发 input 事件以标记脏并同步预览
-    // Fire an input event so the buffer is marked dirty and the preview syncs
-    MARKDOWN_EDITOR.dispatchEvent(new Event('input'));
-    syncHtmlPreview();
+    autosizeTextarea(ta);
+    syncSource();
+    markDirty();
   }
 
-  // 用 before/after 包裹选区（无选区时用占位文本）
-  // Wrap the selection with before/after, using placeholder text when empty
   function wrapSelection(val, start, end, before, after, placeholder) {
     const selected = val.slice(start, end);
     const inner = selected || placeholder;
@@ -690,8 +1081,6 @@ const WikiEditor = (() => {
     return { text: newText, start: newStart, end: newEnd };
   }
 
-  // 为选区涉及的每一行加前缀（如 >、-、# 等）
-  // Prefix every line of the selection (>, -, # and so on)
   function prefixLines(val, start, end, prefix) {
     const absLineStart = val.lastIndexOf('\n', start - 1) + 1;
     let absLineEnd = val.indexOf('\n', end);
@@ -700,72 +1089,32 @@ const WikiEditor = (() => {
     const block = val.slice(absLineStart, absLineEnd);
     const after = val.slice(absLineEnd);
     const lines = block.split('\n');
-    const prefixed = lines.map(l => prefix + l).join('\n');
+    const prefixed = lines.map((l) => prefix + l).join('\n');
     const newText = before + prefixed + after;
     const newStart = absLineStart;
     const newEnd = absLineStart + prefixed.length;
     return { text: newText, start: newStart, end: newEnd };
   }
 
-  // ─── Image insert / upload ───
+  // ─── 图片上传 / Image upload ───
 
-  // 触发图片文件选择框（供工具栏按钮调用）
-  // Open the image file picker for the toolbar button
   function triggerImageUpload() {
-    if (!currentNodeId || !isOwner) return;
+    if (!canEdit()) return;
+    const ta = ensureEditingTarget();
+    if (!ta) return;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
     input.multiple = true;
     input.onchange = async () => {
       if (input.files && input.files.length) {
-        await uploadAndInsertImages(input.files);
+        await uploadAndInsertImages(input.files, ta);
       }
     };
     input.click();
   }
 
-  function initImageInsert() {
-    // 粘贴图片
-    // Pasted image
-    MARKDOWN_EDITOR.addEventListener('paste', async (e) => {
-      if (!currentNodeId || !isOwner) return;
-      const items = (e.clipboardData || window.clipboardData)?.items;
-      if (!items) return;
-      const imgs = [];
-      for (const it of items) {
-        if (it.type && it.type.startsWith('image/')) {
-          const f = it.getAsFile();
-          if (f) imgs.push(f);
-        }
-      }
-      if (imgs.length) {
-        e.preventDefault();
-        await uploadAndInsertImages(imgs);
-      }
-    });
-
-    // 拖拽图片到编辑区
-    // Image dropped onto the editor
-    MARKDOWN_EDITOR.addEventListener('dragover', (e) => {
-      if (!currentNodeId || !isOwner) return;
-      e.preventDefault();
-    });
-    MARKDOWN_EDITOR.addEventListener('drop', async (e) => {
-      if (!currentNodeId || !isOwner) return;
-      const dt = e.dataTransfer;
-      if (!dt) return;
-      const imgs = [...dt.files].filter(f => f.type && f.type.startsWith('image/'));
-      if (imgs.length) {
-        e.preventDefault();
-        await uploadAndInsertImages(imgs);
-      }
-    });
-  }
-
-  // 上传多张图片并插入 markdown 引用（使用保存的光标位置）
-  // Upload the images and insert Markdown references at the saved caret
-  async function uploadAndInsertImages(files) {
+  async function uploadAndInsertImages(files, ta) {
     let inserted = '';
     let failed = 0;
     for (const file of files) {
@@ -773,30 +1122,24 @@ const WikiEditor = (() => {
       formData.append('file', file);
       try {
         const res = await fetch('/api/images/upload', { method: 'POST', body: formData });
-        if (!res.ok) {
-          failed++;
-          continue;
-        }
+        if (!res.ok) { failed++; continue; }
         const data = await res.json();
         inserted += `\n![${file.name || 'image'}](${data.url})\n`;
       } catch (err) {
         failed++;
       }
     }
-    if (inserted) {
-      // 使用保存的光标位置（点击工具栏按钮后 textarea 已失焦）
-      // Use the saved caret position (the textarea already blurred on the toolbar click)
+    if (inserted && ta) {
       const pos = Math.min(savedSelectionStart, savedSelectionEnd);
-      const before = MARKDOWN_EDITOR.value.slice(0, pos);
-      const after = MARKDOWN_EDITOR.value.slice(pos);
-      MARKDOWN_EDITOR.value = before + inserted + after;
+      const before = ta.value.slice(0, pos);
+      const after = ta.value.slice(pos);
+      ta.value = before + inserted + after;
       const newPos = pos + inserted.length;
-      MARKDOWN_EDITOR.focus();
-      MARKDOWN_EDITOR.setSelectionRange(newPos, newPos);
-      savedSelectionStart = savedSelectionEnd = newPos;
-      // 触发 input 事件以标记脏并同步预览
-      MARKDOWN_EDITOR.dispatchEvent(new Event('input'));
-      syncHtmlPreview();
+      ta.focus();
+      setCaret(ta, newPos);
+      autosizeTextarea(ta);
+      syncSource();
+      markDirty();
     }
     if (failed > 0) {
       showToast(I18n.t('editor.imageUploadPartial', { failed }), 'error');
@@ -805,10 +1148,100 @@ const WikiEditor = (() => {
     }
   }
 
+  // ─── 高亮搜索（逐块渲染，不再整页替换）───
+  // ─── Highlight search, rendered per block instead of replacing the page ───
+
+  function highlightKeyword(keyword, resetIndex = true, scroll = true) {
+    hlKeyword = keyword;
+    // 先提交正在编辑的块，避免把高亮结果写回编辑框
+    // Commit the block being edited so highlight marks never enter the textarea
+    commitActive();
+    let count = 0;
+    let regex = null;
+    if (keyword) {
+      const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      regex = new RegExp(`(${escaped})`, 'gi');
+    }
+    blocks.forEach((md, i) => {
+      const el = blockElement(i);
+      if (!el) return;
+      const base = renderBlockHtml(md);
+      let html = base;
+      if (regex) {
+        const found = base.match(regex);
+        if (found) count += found.length;
+        html = base.replace(regex, '<mark>$1</mark>');
+      }
+      paintBlock(el, md, html);
+    });
+    scheduleMermaidFor(BLOCK_LIST);
+    hlMatchCount = count;
+    if (resetIndex) hlMatchIndex = 0;
+    if (hlMatchIndex >= hlMatchCount) hlMatchIndex = 0;
+    updateHlNav();
+    if (scroll && count) scrollToCurrentMatch();
+  }
+
+  function scrollToCurrentMatch() {
+    const marks = BLOCK_STACK.querySelectorAll('mark');
+    if (!marks.length) return;
+    marks.forEach((m) => m.classList.remove('mark-current'));
+    const cur = marks[hlMatchIndex];
+    if (cur) {
+      cur.classList.add('mark-current');
+      cur.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
+  function navigateHlMatch(dir) {
+    if (!hlMatchCount) return;
+    hlMatchIndex = (hlMatchIndex + dir + hlMatchCount) % hlMatchCount;
+    scrollToCurrentMatch();
+    updateHlNav();
+  }
+
+  function updateHlNav() {
+    const show = !!hlKeyword;
+    if (HL_PREV) {
+      HL_PREV.style.display = show ? '' : 'none';
+      HL_PREV.disabled = hlMatchCount === 0;
+    }
+    if (HL_NEXT) {
+      HL_NEXT.style.display = show ? '' : 'none';
+      HL_NEXT.disabled = hlMatchCount === 0;
+    }
+    if (HL_COUNT) {
+      HL_COUNT.style.display = show ? '' : 'none';
+      HL_COUNT.textContent = hlMatchCount > 0 ? `${hlMatchIndex + 1} / ${hlMatchCount}` : '0 / 0';
+    }
+  }
+
+  // ─── 回到顶部 / Back to top ───
+  // 仅在滚动超过阈值后显示「回到顶部」按钮
+  // Show the back-to-top button only after scrolling past a threshold
+  function updateScrollTopBtn() {
+    if (!BTN_SCROLL_TOP) return;
+    BTN_SCROLL_TOP.classList.toggle('is-visible', BLOCK_STACK.scrollTop > 120);
+  }
+
+  function scrollEditorToTop() {
+    BLOCK_STACK.scrollTo({ top: 0, behavior: 'smooth' });
+    updateScrollTopBtn();
+  }
+
+  // ─── 文档加载 / Loading a document ───
+
   function showPlaceholder() {
     currentNodeId = null;
     isDirty = false;
     isOwner = false;
+    currentTitle = '';
+    blocks.length = 0;
+    activeIndex = -1;
+    activeTextarea = null;
+    BLOCK_LIST.innerHTML = '';
+    MARKDOWN_SOURCE.value = '';
+    if (TITLE_INPUT) { TITLE_INPUT.value = ''; TITLE_INPUT.disabled = true; }
     SPLIT_EDITOR.style.display = 'none';
     PLACEHOLDER.style.display = 'flex';
     LOCK_OVERLAY.style.display = 'none';
@@ -816,8 +1249,6 @@ const WikiEditor = (() => {
     SHARE_BAR.innerHTML = '';
     setMdToolbarEnabled(false);
     READONLY_BADGE.style.display = 'none';
-    MARKDOWN_PANE.style.display = '';
-    DIVIDER.style.display = '';
     if (LOCK_BTN) LOCK_BTN.style.display = 'none';
     HIGHLIGHT_INPUT.value = '';
     hlKeyword = '';
@@ -833,25 +1264,33 @@ const WikiEditor = (() => {
   // Enable or disable the Markdown toolbar as a whole, image button included
   function setMdToolbarEnabled(enabled) {
     if (MD_TOOLBAR) {
-      MD_TOOLBAR.querySelectorAll('.md-btn').forEach(b => { b.disabled = !enabled; });
+      MD_TOOLBAR.querySelectorAll('.md-btn').forEach((b) => { b.disabled = !enabled; });
     }
     if (BTN_INSERT_IMAGE) {
       BTN_INSERT_IMAGE.disabled = !enabled;
     }
   }
 
-  function loadContent(nodeId, markdown, grantees, ownerFlag, lockedFlag, unlockedFlag) {
+  function loadContent(nodeId, markdown, grantees, ownerFlag, lockedFlag, unlockedFlag, title) {
     currentNodeId = nodeId;
     isDirty = false;
     isOwner = !!ownerFlag;
     currentLocked = !!lockedFlag;
     unlockedViewing = !!unlockedFlag;
+    currentTitle = title || '';
     contentBackup = markdown || '';
+    activeIndex = -1;
+    activeTextarea = null;
     resetSaveIndicator();
     clearAutoSaveTimer();
 
-    // 锁定文章：显示密码解锁遮罩，不展示内容；只有显式传入 unlocked=true（如刚成功解锁）才展示
-    // Locked: show the password overlay instead of content unless unlocked=true was passed
+    if (TITLE_INPUT) {
+      TITLE_INPUT.value = currentTitle;
+      TITLE_INPUT.disabled = !isOwner;
+    }
+
+    // 锁定文章：显示密码解锁遮罩，不展示内容
+    // Locked: show the password overlay instead of content
     if (lockedFlag && !unlockedFlag) {
       PLACEHOLDER.style.display = 'none';
       SPLIT_EDITOR.style.display = 'none';
@@ -863,19 +1302,14 @@ const WikiEditor = (() => {
       hlMatchCount = 0;
       hlMatchIndex = 0;
       updateHlNav();
-      // 锁定状态下禁用编辑工具栏与文本框，避免误改隐藏内容
-      // While locked, disable the toolbar and the textarea so hidden content cannot be edited
+      blocks.length = 0;
+      BLOCK_LIST.innerHTML = '';
+      MARKDOWN_SOURCE.value = '';
       setMdToolbarEnabled(false);
       if (BTN_INSERT_IMAGE) BTN_INSERT_IMAGE.style.display = 'none';
-      MARKDOWN_EDITOR.value = '';
-      MARKDOWN_EDITOR.readOnly = true;
       READONLY_BADGE.style.display = 'none';
       SHARE_BAR.style.display = 'none';
       SHARE_BAR.innerHTML = '';
-      // 锁定状态下：尚未输入密码临时解锁查看前，不显示锁定管理按钮，
-      // While locked and not yet temporarily unlocked, hide the lock-management button,
-      // 避免在未解锁时就能看到「解除锁定」选项（逻辑不通）
-      // otherwise "remove lock" would be offered before unlocking
       if (LOCK_BTN) {
         LOCK_BTN.style.display = (isOwner && unlockedViewing) ? '' : 'none';
         updateLockButton(true, unlockedViewing);
@@ -884,56 +1318,46 @@ const WikiEditor = (() => {
       return;
     }
 
-    // Show split editor
     PLACEHOLDER.style.display = 'none';
     LOCK_OVERLAY.style.display = 'none';
     SPLIT_EDITOR.style.display = 'flex';
 
-    // Set textarea content and readonly state
-    MARKDOWN_EDITOR.value = markdown || '';
-    MARKDOWN_EDITOR.readOnly = !isOwner;
+    // 载入块模型并逐块渲染
+    // Load the block model and render every block independently
+    const parsed = splitIntoBlocks(markdown || '');
+    blocks.length = 0;
+    parsed.forEach((md) => blocks.push(md));
+    renderAllBlocks();
 
     if (!isOwner) {
-      // Non-owner: hide markdown pane + divider, show HTML full-width
-      MARKDOWN_PANE.style.display = 'none';
-      DIVIDER.style.display = 'none';
-      HTML_PANE.style.flex = '1 1 auto';
-      // 非所有者：显示只读标记
-      // Non-owner: show the read-only badge
       setMdToolbarEnabled(false);
       BTN_INSERT_IMAGE.style.display = '';
       READONLY_BADGE.style.display = 'inline-flex';
-      // Hide share bar
       SHARE_BAR.style.display = 'none';
       SHARE_BAR.innerHTML = '';
+      BLOCK_LIST.classList.add('is-readonly');
     } else {
-      // Owner: show markdown pane + divider, normal split
-      MARKDOWN_PANE.style.display = '';
-      DIVIDER.style.display = '';
       setMdToolbarEnabled(true);
       READONLY_BADGE.style.display = 'none';
+      BLOCK_LIST.classList.remove('is-readonly');
     }
 
-    // 锁定状态按钮：仅文章所有者可见
-    // Lock button: visible to the owner only
     if (LOCK_BTN) {
       LOCK_BTN.style.display = isOwner ? '' : 'none';
       updateLockButton(!!lockedFlag, unlockedViewing);
     }
 
-    // Render HTML preview (clear any previous highlight marks)
-    syncHtmlPreview();
-
-    // 若仍有搜索关键字，重新在切换后的文档中高亮（不滚动，避免跳动）
-    // Re-apply the highlight in the newly loaded document without scrolling
-    if (hlKeyword) highlightKeyword(hlKeyword, false, false);
-
-    // Render grantees bar (owner only)
-    if (isOwner) {
-      renderShareBar(grantees || []);
-      applySplit();
+    // 空文档：所有者直接进入第一块编辑
+    // Empty document: the owner starts editing the first block right away
+    if (isOwner && blocks.length === 1 && !String(blocks[0] || '').trim()) {
+      beginEdit(0, 'end');
+    } else if (hlKeyword) {
+      // 若仍有搜索关键字，重新高亮（不滚动，避免跳动）
+      // Re-apply the highlight in the newly loaded document without scrolling
+      highlightKeyword(hlKeyword, false, false);
     }
 
+    if (isOwner) renderShareBar(grantees || []);
     updateScrollTopBtn();
   }
 
@@ -952,14 +1376,13 @@ const WikiEditor = (() => {
   }
 
   function getContent() {
-    return MARKDOWN_EDITOR.value || '';
+    return serializedContent();
   }
 
-  // ─── Password Lock ───
+  // ─── Password Lock（沿用旧逻辑，仅替换编辑器引用）───
+  // ─── Password lock (same behaviour as before, new editor references) ───
 
-  // 更新工具栏锁定按钮图标与提示（区分「已锁定」「临时解锁查看中」「未锁定」）
-  // Update the lock button icon and tooltip for locked / temporarily unlocked / unlocked
-  function updateLockButton(locked, unlockedViewing) {
+  function updateLockButton(locked, unlockedViewingFlag) {
     if (!LOCK_BTN) return;
     const openIcon = LOCK_BTN.querySelector('.lock-open');
     const closedIcon = LOCK_BTN.querySelector('.lock-closed');
@@ -967,15 +1390,13 @@ const WikiEditor = (() => {
     if (closedIcon) closedIcon.style.display = locked ? '' : 'none';
     if (!locked) {
       LOCK_BTN.title = I18n.t('editor.lockClickSet');
-    } else if (unlockedViewing) {
+    } else if (unlockedViewingFlag) {
       LOCK_BTN.title = I18n.t('editor.lockTempUnlocked');
     } else {
       LOCK_BTN.title = I18n.t('editor.lockClickManage');
     }
   }
 
-  // 提交密码解锁（仅临时查看，下次打开仍需密码）
-  // Submit the password (temporary view only; the next open asks again)
   async function handleUnlockSubmit(e) {
     if (e) e.preventDefault();
     if (!currentNodeId) return;
@@ -992,11 +1413,9 @@ const WikiEditor = (() => {
       });
       if (res.ok) {
         const data = await res.json();
-        currentLocked = true; // 文章本身仍然锁定，只是本次临时查看 / the article stays locked; this is a temporary view
-        // 解锁成功后加载内容（仅临时查看，文章仍锁定）
-        // Load the content after unlocking; the article itself remains locked
-        loadContent(currentNodeId, data.content || '', data.grantees || [], data.is_owner, true, true);
-        updateLockButton(true, true); // 标记为「临时解锁查看中」 / mark it as temporarily unlocked
+        currentLocked = true;
+        loadContent(currentNodeId, data.content || '', data.grantees || [], data.is_owner, true, true, currentTitle);
+        updateLockButton(true, true);
         if (typeof Tree !== 'undefined' && Tree.loadTree) Tree.loadTree();
       } else {
         const d = await res.json().catch(() => ({}));
@@ -1007,8 +1426,6 @@ const WikiEditor = (() => {
     }
   }
 
-  // 打开锁定设置弹窗（根据当前锁定状态切换两种视图）
-  // Open the lock dialog, choosing the view that matches the current state
   function openLockDialog() {
     if (!LOCK_DIALOG || !currentNodeId) return;
     if (LOCK_PWD) LOCK_PWD.value = '';
@@ -1019,19 +1436,13 @@ const WikiEditor = (() => {
     if (LOCK_PWD_HINT) LOCK_PWD_HINT.textContent = I18n.t('editor.pwdEncryptHint');
 
     if (currentLocked && unlockedViewing) {
-      // 已锁定且已临时解锁查看：显示「解除锁定 / 修改密码」视图
-      // Locked and temporarily unlocked: show the remove-lock / change-password view
       if (LOCK_ENABLE_VIEW) LOCK_ENABLE_VIEW.style.display = 'none';
       if (LOCK_ENABLED_VIEW) LOCK_ENABLED_VIEW.style.display = '';
       if (LOCK_DIALOG_TITLE) LOCK_DIALOG_TITLE.textContent = I18n.t('editor.lockManageTitle');
     } else if (currentLocked && !unlockedViewing) {
-      // 尚未输入密码解锁查看，不应该出现「解除锁定」选项，直接关闭弹窗
-      // Without a password there should be no remove-lock option, so just close the dialog
       LOCK_DIALOG.style.display = 'none';
       return;
     } else {
-      // 未锁定：显示「启用锁定」视图
-      // Not locked: show the enable-lock view
       if (LOCK_ENABLED_VIEW) LOCK_ENABLED_VIEW.style.display = 'none';
       if (LOCK_ENABLE_VIEW) LOCK_ENABLE_VIEW.style.display = '';
       if (LOCK_DIALOG_TITLE) LOCK_DIALOG_TITLE.textContent = I18n.t('editor.lockSetTitle');
@@ -1039,8 +1450,6 @@ const WikiEditor = (() => {
     LOCK_DIALOG.style.display = 'flex';
   }
 
-  // 保存「启用锁定」或「修改密码」（文章保持锁定）
-  // Save either the initial lock or a password change; the article stays locked
   async function handleLockSave() {
     if (!currentNodeId || !isOwner) return;
     const pwd = (LOCK_PWD.value || '').trim();
@@ -1049,8 +1458,6 @@ const WikiEditor = (() => {
     const newConfirm = (LOCK_NEW_PWD_CONFIRM.value || '').trim();
 
     if (!currentLocked) {
-      // 启用锁定：必须设置密码
-      // Enabling the lock requires a password
       if (!pwd) {
         showToast(I18n.t('editor.setPassword'), 'error');
         return;
@@ -1076,17 +1483,13 @@ const WikiEditor = (() => {
         LOCK_DIALOG.style.display = 'none';
         updateLockButton(currentLocked, false);
         showToast(I18n.t('editor.lockEnabled'), 'success');
-        // 启用锁定后立即显示解锁遮罩，需输入刚设置的密码才能继续查看/编辑
-        // Right after locking, show the overlay: the new password is needed to continue
-        loadContent(currentNodeId, '', [], isOwner, true, false);
+        loadContent(currentNodeId, '', [], isOwner, true, false, currentTitle);
       } catch (err) {
         showToast(I18n.t('editor.operationFailedMsg', { msg: err.message }), 'error');
       }
       return;
     }
 
-    // 已锁定状态下修改密码
-    // Password change while locked
     if (newPwd && newPwd !== newConfirm) {
       showToast(I18n.t('editor.newPasswordMismatch'), 'error');
       return;
@@ -1111,8 +1514,6 @@ const WikiEditor = (() => {
     }
   }
 
-  // 真正解除锁定（以后打开无需密码）
-  // Remove the lock for real, so later opens need no password
   async function handleUnlockSave() {
     if (!currentNodeId || !isOwner) return;
     try {
@@ -1131,9 +1532,7 @@ const WikiEditor = (() => {
       LOCK_DIALOG.style.display = 'none';
       updateLockButton(false, false);
       showToast(I18n.t('editor.lockRemoved'), 'success');
-      // 解除锁定：刷新内容并移除树锁图标
-      // After removing: refresh the content and drop the tree lock icon
-      loadContent(currentNodeId, data.content || '', [], isOwner, false, false);
+      loadContent(currentNodeId, data.content || '', [], isOwner, false, false, currentTitle);
       if (typeof Tree !== 'undefined' && Tree.loadTree) Tree.loadTree();
     } catch (err) {
       showToast(I18n.t('editor.operationFailedMsg', { msg: err.message }), 'error');
@@ -1147,8 +1546,6 @@ const WikiEditor = (() => {
     const lockSaveNewBtn = document.getElementById('btn-lock-save-new');
     if (lockSaveNewBtn) lockSaveNewBtn.addEventListener('click', handleLockSave);
     if (BTN_LOCK_UNLOCK) BTN_LOCK_UNLOCK.addEventListener('click', handleUnlockSave);
-    // 点击遮罩空白处不关闭锁定设置弹窗
-    // Clicking the backdrop does not close the lock dialog
     if (LOCK_DIALOG) {
       LOCK_DIALOG.addEventListener('click', (e) => {
         if (e.target === LOCK_DIALOG) LOCK_DIALOG.style.display = 'none';
@@ -1156,8 +1553,9 @@ const WikiEditor = (() => {
     }
   }
 
-  // 绿色对勾 + 文案的保存成功提示：淡入后停留 5 秒再淡出
-  // Green check plus text as the save indicator: fade in, hold 5s, then fade out
+  // ─── 保存指示 / 自动保存 / 手动保存 ───
+  // ─── Save indicator / autosave / manual save ───
+
   function showSaveIndicator(message) {
     const token = ++saveIndicatorToken;
     SAVE_STATUS.innerHTML =
@@ -1177,8 +1575,6 @@ const WikiEditor = (() => {
     }, 5000);
   }
 
-  // 立即清除保存提示（切换 / 清空文档时调用）
-  // Clear the save indicator immediately (on switching or clearing a document)
   function resetSaveIndicator() {
     saveIndicatorToken++;
     if (saveIndicatorTimer) { clearTimeout(saveIndicatorTimer); saveIndicatorTimer = null; }
@@ -1186,8 +1582,8 @@ const WikiEditor = (() => {
     SAVE_STATUS.innerHTML = '';
   }
 
-  // 停止修改 1 分钟后触发后台自动保存；编辑过程中每次输入都会重置计时，因此正在修改时不会保存
-  // Autosave one minute after typing stops; every keystroke resets it, so it never fires mid-edit
+  // 停止修改 1 分钟后触发后台自动保存；编辑过程中每次输入都会重置计时
+  // Autosave one minute after typing stops; every keystroke resets it
   function scheduleAutoSave() {
     if (autoSaveTimer) clearTimeout(autoSaveTimer);
     autoSaveTimer = setTimeout(() => {
@@ -1196,17 +1592,16 @@ const WikiEditor = (() => {
     }, 60 * 1000);
   }
 
-  // 切换 / 清空文档时取消尚未触发的自动保存
-  // Cancel any pending autosave when switching or clearing the document
   function clearAutoSaveTimer() {
     if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }
   }
 
-  // 执行保存：手动保存（Ctrl+S）或后台静默自动保存。isAuto=true 时为自动保存。
-  // Perform the save: manual (Ctrl+S) or silent autosave when isAuto is true.
   async function performSave(isAuto) {
     const nodeId = currentNodeId;
     if (!nodeId || !isOwner) return;
+    // 提交正在编辑的块，保证保存的是最新内容
+    // Commit the block being edited so the saved content is current
+    commitActive();
     const content = getContent();
     if (!content.trim()) return;            // 空白内容不保存 / nothing to save for empty content
     if (isAuto && !isDirty) return;          // 自动保存：无改动则跳过 / autosave: skip when nothing changed
@@ -1241,77 +1636,17 @@ const WikiEditor = (() => {
     return currentNodeId;
   }
 
-  // 高亮关键字 + 在预览中定位匹配项。resetIndex 控制是否从头开始，scroll 控制是否滚动到当前匹配。
-  // Highlight keywords and locate matches in the preview; resetIndex restarts from the top.
-  function highlightKeyword(keyword, resetIndex = true, scroll = true) {
-    hlKeyword = keyword;
-    const baseHtml = markdownToHtml(MARKDOWN_EDITOR.value).replace(
-      /<mark>.*?<\/mark>/g, (m) => m.replace(/<\/?mark>/g, '')
-    );
-    if (!keyword) {
-      hlMatchCount = 0;
-      hlMatchIndex = 0;
-      paintPreview(baseHtml);
-      scheduleMermaid();
-      updateHlNav();
-      return;
-    }
-    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`(${escaped})`, 'gi');
-    const matches = baseHtml.match(regex);
-    hlMatchCount = matches ? matches.length : 0;
-    if (resetIndex) hlMatchIndex = 0;
-    if (hlMatchIndex >= hlMatchCount) hlMatchIndex = 0;
-    paintPreview(baseHtml.replace(regex, '<mark>$1</mark>'));
-    scheduleMermaid();
-    updateHlNav();
-    if (scroll) scrollToCurrentMatch();
-  }
+  // ─── 事件绑定与初始化 / Wiring and initialisation ───
 
-  // 将预览滚动到当前匹配项并高亮它
-  // Scroll the preview to the current match and highlight it
-  function scrollToCurrentMatch() {
-    const marks = HTML_PREVIEW.querySelectorAll('mark');
-    if (!marks.length) return;
-    marks.forEach((m) => m.classList.remove('mark-current'));
-    const cur = marks[hlMatchIndex];
-    if (cur) {
-      cur.classList.add('mark-current');
-      cur.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }
-
-  // 上一个 / 下一个 匹配
-  // Previous / next match
-  function navigateHlMatch(dir) {
-    if (!hlMatchCount) return;
-    hlMatchIndex = (hlMatchIndex + dir + hlMatchCount) % hlMatchCount;
-    scrollToCurrentMatch();
-    updateHlNav();
-  }
-
-  // 根据当前搜索状态更新导航按钮与计数器的显隐
-  // Show or hide the navigation buttons and counter based on the search state
-  function updateHlNav() {
-    const show = !!hlKeyword;
-    if (HL_PREV) {
-      HL_PREV.style.display = show ? '' : 'none';
-      HL_PREV.disabled = hlMatchCount === 0;
-    }
-    if (HL_NEXT) {
-      HL_NEXT.style.display = show ? '' : 'none';
-      HL_NEXT.disabled = hlMatchCount === 0;
-    }
-    if (HL_COUNT) {
-      HL_COUNT.style.display = show ? '' : 'none';
-      HL_COUNT.textContent = hlMatchCount > 0 ? `${hlMatchIndex + 1} / ${hlMatchCount}` : '0 / 0';
-    }
-  }
-
-  function escapeHtmlEditor(text) {
-    const div = document.createElement('div');
-    div.textContent = text;
-    return div.innerHTML;
+  function init() {
+    BLOCK_LIST.addEventListener('click', onBlockClick);
+    BLOCK_STACK.addEventListener('click', onStackClick);
+    BLOCK_STACK.addEventListener('paste', onStackPaste);
+    initTitleInput();
+    BLOCK_STACK.addEventListener('scroll', updateScrollTopBtn);
+    if (BTN_SCROLL_TOP) BTN_SCROLL_TOP.addEventListener('click', scrollEditorToTop);
+    initMarkdownToolbar();
+    initLockUI();
   }
 
   let hlTimer = null;
@@ -1322,8 +1657,6 @@ const WikiEditor = (() => {
     }, 300);
   });
 
-  // 键盘：Enter 下一个，Shift+Enter 上一个，Esc 清除
-  // Keyboard: Enter goes to the next match, Shift+Enter to the previous, Esc clears
   HIGHLIGHT_INPUT.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -1338,17 +1671,10 @@ const WikiEditor = (() => {
   if (HL_PREV) HL_PREV.addEventListener('click', () => navigateHlMatch(-1));
   if (HL_NEXT) HL_NEXT.addEventListener('click', () => navigateHlMatch(1));
 
-  // 初始隐藏导航按钮与计数器（输入框为空时）
-  // Initially hide the nav buttons and counter while the input is empty
   updateHlNav();
 
-  // Initialize
   init();
-  initDividerDrag();
-  initScrollSync();
 
-  // 语言切换后：apply() 已更新静态文案，这里补回锁定按钮的状态化提示
-  // After a language change apply() refreshed static copy; restore the stateful lock tooltip
   I18n.onChange(() => updateLockButton(currentLocked, unlockedViewing));
 
   return { showPlaceholder, loadContent, saveCurrentNode: performSave, isUnsaved, getCurrentNodeId };

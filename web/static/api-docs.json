@@ -1,0 +1,300 @@
+{
+  "version": "2026-12-10",
+  "groups": [
+    {
+      "id": "start",
+      "label": { "zh": "快速开始", "en": "Getting started" },
+      "blocks": [
+        {
+          "type": "paragraph",
+          "body": {
+            "zh": "所有接口都是 JSON + RESTful 风格，只读。用 API Key 通过请求头 X-API-Key（或 Authorization: Bearer）调用；Key 等价于你本人的只读身份，返回的数据按你的节点权限过滤。",
+            "en": "Every endpoint is JSON and RESTful, and read-only. Authenticate with an API key via the X-API-Key header (or Authorization: Bearer). The key acts as your own read-only identity; results are filtered by your node permissions."
+          }
+        },
+        {
+          "type": "paragraph",
+          "body": {
+            "zh": "获取 Key：右上角账号 → 账号 → API Key → 重新生成并复制。明文只显示一次，库里只存哈希；旧 Key 会立即失效。",
+            "en": "Get a key: account menu → Account → API Key → Regenerate and copy. The plaintext is shown once and only its hash is stored; the previous key dies immediately."
+          }
+        },
+        {
+          "type": "code",
+          "lang": "bash",
+          "body": "curl -H \"X-API-Key: {{KEY}}\" \"{{BASE_URL}}/api/auth/me\""
+        },
+        {
+          "type": "errors",
+          "title": { "zh": "通用状态码", "en": "Common status codes" },
+          "rows": [
+            { "code": "200", "meaning": { "zh": "成功，返回 JSON", "en": "Success, JSON body" } },
+            { "code": "401", "meaning": { "zh": "未携带 Key，或 Key 无效 / 已吊销 / 过期", "en": "Missing, invalid, revoked or expired key" } },
+            { "code": "403", "meaning": { "zh": "只读拒绝（写请求）；节点开启文档保护；无访问权限；锁定文章", "en": "Read-only rejection (writes); protected subtree; no permission; locked article" } },
+            { "code": "404", "meaning": { "zh": "节点不存在或不属于你可访问范围（响应体可能不是 JSON）", "en": "Node not found or outside your scope (the body may not be JSON)" } },
+            { "code": "503", "meaning": { "zh": "语义检索未就绪（缺少模型或索引）", "en": "Semantic search unavailable (model or index missing)" } }
+          ]
+        },
+        {
+          "type": "note",
+          "body": {
+            "zh": "官方约束：带 Key 的 POST / PUT / DELETE / PATCH 一律 403，写入只能由用户在网页端完成。“文档保护”子树与锁定文章对 API 不可见、不可读，Web 端不受影响。",
+            "en": "Hard rule: any POST / PUT / DELETE / PATCH with a key returns 403 — writes only happen in the web UI. Protected subtrees and locked articles are invisible and unreadable through the API; the web UI is unaffected."
+          }
+        },
+        {
+          "type": "note",
+          "body": {
+            "zh": "错误与提示文案会按 ops-wiki-lang Cookie 返回中文或英文；不设置时默认英文。示例中的站点地址已按当前访问地址替换，Key 请替换为你自己的 Key。",
+            "en": "Error and status messages follow the ops-wiki-lang cookie (English by default). The site address in the samples is already set to this origin; replace the key with your own."
+          }
+        }
+      ]
+    },
+    {
+      "id": "tree",
+      "label": { "zh": "文档树", "en": "Document tree" },
+      "blocks": [
+        {
+          "type": "endpoint",
+          "method": "GET",
+          "path": "/api/nodes",
+          "summary": {
+            "zh": "获取当前用户可见的文档树；加 ?flat=true 返回平铺列表。",
+            "en": "Return the document tree visible to the key owner; add ?flat=true for a flat list."
+          }
+        },
+        {
+          "type": "params",
+          "rows": [
+            { "name": "flat", "in": "query", "type": "boolean", "required": false, "desc": { "zh": "true 返回平铺数组；缺省返回嵌套树（子节点在 children 里）", "en": "true returns a flat array; default returns a nested tree with children" } }
+          ]
+        },
+        {
+          "type": "note",
+          "body": {
+            "zh": "返回范围 = 你拥有的节点 + 被分享给你的节点及其祖先链；开启“文档保护”的子树整体排除。",
+            "en": "Scope = nodes you own plus nodes shared with you (with their ancestor chain); subtrees under document protection are excluded entirely."
+          }
+        },
+        {
+          "type": "code",
+          "lang": "json",
+          "title": { "zh": "响应示例", "en": "Example response" },
+          "body": "{\n  \"nodes\": [\n    {\n      \"id\": 1,\n      \"title\": \"知识库\",\n      \"type\": \"document\",\n      \"parent_id\": null,\n      \"owner_id\": 1,\n      \"sort_order\": 1,\n      \"is_locked\": false,\n      \"api_hidden\": false,\n      \"created_at\": \"2026-12-10T09:10:35.908655\",\n      \"updated_at\": \"2026-12-10T09:10:35.908658\",\n      \"children\": [\n        { \"id\": 2, \"title\": \"部署笔记\", \"type\": \"article\", \"parent_id\": 1, \"children\": [] }\n      ]\n    }\n  ]\n}"
+        },
+        {
+          "type": "fields",
+          "rows": [
+            { "name": "id", "type": "integer", "desc": { "zh": "节点 ID", "en": "Node id" } },
+            { "name": "title", "type": "string", "desc": { "zh": "标题", "en": "Title" } },
+            { "name": "type", "type": "string", "desc": { "zh": "document（目录）或 article（文章，正文加密存储）", "en": "document (folder) or article (encrypted body)" } },
+            { "name": "parent_id", "type": "integer|null", "desc": { "zh": "父节点 ID，根节点为 null", "en": "Parent id; null for roots" } },
+            { "name": "owner_id", "type": "integer", "desc": { "zh": "所有者用户 ID", "en": "Owner user id" } },
+            { "name": "sort_order", "type": "integer", "desc": { "zh": "同级排序号", "en": "Sort order among siblings" } },
+            { "name": "is_locked", "type": "boolean", "desc": { "zh": "是否启用文章密码锁", "en": "Whether the article password lock is on" } },
+            { "name": "api_hidden", "type": "boolean", "desc": { "zh": "该节点自身是否开启文档保护", "en": "Whether this node itself enables document protection" } },
+            { "name": "created_at / updated_at", "type": "string", "desc": { "zh": "ISO 8601 时间（UTC）", "en": "ISO 8601 timestamps (UTC)" } },
+            { "name": "children", "type": "array", "desc": { "zh": "子节点数组（仅嵌套模式；flat 模式无此字段）", "en": "Child nodes (nested mode only; absent in flat mode)" } }
+          ]
+        },
+        {
+          "type": "samples",
+          "curl": "curl -H \"X-API-Key: {{KEY}}\" \"{{BASE_URL}}/api/nodes?flat=true\"",
+          "python": "import requests\n\nBASE_URL = \"{{BASE_URL}}\"\nHEADERS = {\"X-API-Key\": \"{{KEY}}\"}\n\nresp = requests.get(f\"{BASE_URL}/api/nodes\", params={\"flat\": \"true\"},\n                    headers=HEADERS, timeout=15)\nresp.raise_for_status()\nfor node in resp.json()[\"nodes\"]:\n    print(node[\"id\"], node[\"type\"], node[\"title\"])",
+          "java": "import java.net.URI;\nimport java.net.http.*;\n\npublic class OpsWikiTree {\n    public static void main(String[] args) throws Exception {\n        String base = \"{{BASE_URL}}\";\n        HttpClient client = HttpClient.newHttpClient();\n        HttpRequest req = HttpRequest.newBuilder()\n                .uri(URI.create(base + \"/api/nodes?flat=true\"))\n                .header(\"X-API-Key\", \"{{KEY}}\")\n                .GET()\n                .build();\n        HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());\n        System.out.println(resp.statusCode());\n        System.out.println(resp.body());\n    }\n}"
+        }
+      ]
+    },
+    {
+      "id": "detail",
+      "label": { "zh": "节点详情", "en": "Node detail" },
+      "blocks": [
+        {
+          "type": "endpoint",
+          "method": "GET",
+          "path": "/api/nodes/{id}",
+          "summary": {
+            "zh": "读取单个节点，article 返回解密后的 Markdown 正文。",
+            "en": "Read one node; articles return the decrypted Markdown body."
+          }
+        },
+        {
+          "type": "params",
+          "rows": [
+            { "name": "id", "in": "path", "type": "integer", "required": true, "desc": { "zh": "节点 ID", "en": "Node id" } }
+          ]
+        },
+        {
+          "type": "code",
+          "lang": "json",
+          "title": { "zh": "响应示例", "en": "Example response" },
+          "body": "{\n  \"id\": 2,\n  \"title\": \"部署笔记\",\n  \"type\": \"article\",\n  \"parent_id\": 1,\n  \"owner_id\": 1,\n  \"content\": \"# 部署笔记\\n\\n正文内容（已解密）\",\n  \"is_owner\": true,\n  \"locked\": false,\n  \"unlocked\": false,\n  \"is_locked\": false,\n  \"api_hidden\": false,\n  \"grantees\": [ { \"id\": 3, \"nickname\": \"张三\" } ],\n  \"sort_order\": 1,\n  \"created_at\": \"2026-12-10T09:10:35.922264\",\n  \"updated_at\": \"2026-12-10T09:10:35.922268\"\n}"
+        },
+        {
+          "type": "fields",
+          "rows": [
+            { "name": "content", "type": "string", "desc": { "zh": "Markdown 正文（服务端已用所有者私钥解密）；锁定文章为空字符串", "en": "Markdown body, decrypted server-side with the owner's private key; empty for locked articles" } },
+            { "name": "is_owner", "type": "boolean", "desc": { "zh": "Key 所属用户是否为该节点所有者", "en": "Whether the key owner owns this node" } },
+            { "name": "locked / unlocked", "type": "boolean", "desc": { "zh": "是否启用密码锁 / 本次是否为临时解锁视图（API 场景下恒为 false）", "en": "Lock enabled / temporarily unlocked view (always false for API calls)" } },
+            { "name": "grantees", "type": "array", "desc": { "zh": "被授权用户列表：[{id, nickname}]", "en": "Granted users: [{id, nickname}]" } },
+            { "name": "type / parent_id / owner_id / is_locked / api_hidden / created_at / updated_at", "type": "—", "desc": { "zh": "同“文档树”节点字段", "en": "Same as the node fields in the tree tab" } }
+          ]
+        },
+        {
+          "type": "note",
+          "body": {
+            "zh": "开启文档保护（含祖先开启）返回 403；锁定文章同样 403：密码只能在 Web 端输入，API 无法绕过。",
+            "en": "A protected node (or one inside a protected ancestor) returns 403; locked articles also return 403 — the password can only be entered in the web UI."
+          }
+        },
+        {
+          "type": "samples",
+          "curl": "curl -H \"X-API-Key: {{KEY}}\" \"{{BASE_URL}}/api/nodes/2\"",
+          "python": "import requests\n\nBASE_URL = \"{{BASE_URL}}\"\nHEADERS = {\"X-API-Key\": \"{{KEY}}\"}\n\nresp = requests.get(f\"{BASE_URL}/api/nodes/2\", headers=HEADERS, timeout=15)\nresp.raise_for_status()\nnode = resp.json()\nprint(node[\"title\"], node[\"type\"], node[\"is_owner\"])\nprint(node[\"content\"][:200])",
+          "java": "import java.net.URI;\nimport java.net.http.*;\n\npublic class OpsWikiNode {\n    public static void main(String[] args) throws Exception {\n        String base = \"{{BASE_URL}}\";\n        HttpClient client = HttpClient.newHttpClient();\n        HttpRequest req = HttpRequest.newBuilder()\n                .uri(URI.create(base + \"/api/nodes/2\"))\n                .header(\"X-API-Key\", \"{{KEY}}\")\n                .GET()\n                .build();\n        HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());\n        System.out.println(resp.statusCode());\n        System.out.println(resp.body());\n    }\n}"
+        }
+      ]
+    },
+    {
+      "id": "search",
+      "label": { "zh": "标题搜索", "en": "Title search" },
+      "blocks": [
+        {
+          "type": "endpoint",
+          "method": "GET",
+          "path": "/api/nodes/search",
+          "summary": {
+            "zh": "按标题关键词检索，可选按节点类型过滤。",
+            "en": "Search by title keyword, optionally filtered by node type."
+          }
+        },
+        {
+          "type": "params",
+          "rows": [
+            { "name": "q", "in": "query", "type": "string", "required": true, "desc": { "zh": "关键词（子串匹配）", "en": "Keyword (substring match)" } },
+            { "name": "type", "in": "query", "type": "string", "required": false, "desc": { "zh": "document 或 article", "en": "document or article" } }
+          ]
+        },
+        {
+          "type": "code",
+          "lang": "json",
+          "title": { "zh": "响应示例", "en": "Example response" },
+          "body": "{\n  \"nodes\": [\n    {\n      \"id\": 2,\n      \"title\": \"部署笔记\",\n      \"type\": \"article\",\n      \"parent_id\": 1,\n      \"owner_id\": 1,\n      \"is_locked\": false,\n      \"api_hidden\": false,\n      \"sort_order\": 1,\n      \"created_at\": \"2026-12-10T09:10:35.922264\",\n      \"updated_at\": \"2026-12-10T09:10:35.922268\"\n    }\n  ]\n}"
+        },
+        {
+          "type": "note",
+          "body": {
+            "zh": "返回节点字段（无 children / content）；受保护子树与锁定文章不会出现在结果里。",
+            "en": "Node fields only (no children / content); protected subtrees and locked articles never appear in the results."
+          }
+        },
+        {
+          "type": "samples",
+          "curl": "curl -H \"X-API-Key: {{KEY}}\" \"{{BASE_URL}}/api/nodes/search?q=%E9%83%A8%E7%BD%B2&type=article\"",
+          "python": "import requests\n\nBASE_URL = \"{{BASE_URL}}\"\nHEADERS = {\"X-API-Key\": \"{{KEY}}\"}\n\nresp = requests.get(f\"{BASE_URL}/api/nodes/search\",\n                    params={\"q\": \"部署\", \"type\": \"article\"},\n                    headers=HEADERS, timeout=15)\nresp.raise_for_status()\nfor node in resp.json()[\"nodes\"]:\n    print(node[\"id\"], node[\"title\"])",
+          "java": "import java.net.URI;\nimport java.net.URLEncoder;\nimport java.net.http.*;\nimport java.nio.charset.StandardCharsets;\n\npublic class OpsWikiSearch {\n    public static void main(String[] args) throws Exception {\n        String base = \"{{BASE_URL}}\";\n        String q = URLEncoder.encode(\"部署\", StandardCharsets.UTF_8);\n        HttpClient client = HttpClient.newHttpClient();\n        HttpRequest req = HttpRequest.newBuilder()\n                .uri(URI.create(base + \"/api/nodes/search?q=\" + q))\n                .header(\"X-API-Key\", \"{{KEY}}\")\n                .GET()\n                .build();\n        HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());\n        System.out.println(resp.statusCode());\n        System.out.println(resp.body());\n    }\n}"
+        }
+      ]
+    },
+    {
+      "id": "semantic",
+      "label": { "zh": "语义检索", "en": "Semantic search" },
+      "blocks": [
+        {
+          "type": "endpoint",
+          "method": "GET",
+          "path": "/api/nodes/semantic-search",
+          "summary": {
+            "zh": "用自然语言按语义相似度召回文章片段。",
+            "en": "Recall article snippets by semantic similarity from natural language."
+          }
+        },
+        {
+          "type": "params",
+          "rows": [
+            { "name": "q", "in": "query", "type": "string", "required": true, "desc": { "zh": "自然语言问题或描述", "en": "Natural-language question or description" } },
+            { "name": "limit", "in": "query", "type": "integer", "required": false, "desc": { "zh": "返回条数，默认 10", "en": "Max results, default 10" } }
+          ]
+        },
+        {
+          "type": "code",
+          "lang": "json",
+          "title": { "zh": "响应示例", "en": "Example response" },
+          "body": "[\n  {\n    \"node\": { \"id\": 2, \"title\": \"部署笔记\", \"type\": \"article\", \"parent_id\": 1 },\n    \"chunk_index\": 0,\n    \"snippet\": \"……命中的正文片段……\",\n    \"score\": 0.8231\n  }\n]"
+        },
+        {
+          "type": "fields",
+          "rows": [
+            { "name": "node", "type": "object", "desc": { "zh": "命中的节点（含 id / title / type / parent_id 等基础字段）", "en": "Matched node (id / title / type / parent_id, ...)" } },
+            { "name": "chunk_index", "type": "integer", "desc": { "zh": "命中片段在文章内的块序号", "en": "Chunk index inside the article" } },
+            { "name": "snippet", "type": "string", "desc": { "zh": "命中片段文本（明文，便于直接展示）", "en": "Matched snippet text (plaintext, for display)" } },
+            { "name": "score", "type": "number", "desc": { "zh": "余弦相似度（0~1，越大越相关）", "en": "Cosine similarity (0–1, higher is closer)" } }
+          ]
+        },
+        {
+          "type": "note",
+          "body": {
+            "zh": "需要本地 embedding 模型与已建立的向量索引；未就绪时返回 503。结果已按权限过滤，并排除锁定文章与受保护子树。",
+            "en": "Requires the local embedding model and a built vector index; returns 503 when unavailable. Results are permission-filtered and exclude locked articles and protected subtrees."
+          }
+        },
+        {
+          "type": "samples",
+          "curl": "curl -H \"X-API-Key: {{KEY}}\" \"{{BASE_URL}}/api/nodes/semantic-search?q=%E7%9F%A5%E8%AF%86%E5%BA%93%E6%80%8E%E4%B9%88%E5%A4%87%E4%BB%BD&limit=5\"",
+          "python": "import requests\n\nBASE_URL = \"{{BASE_URL}}\"\nHEADERS = {\"X-API-Key\": \"{{KEY}}\"}\n\nresp = requests.get(f\"{BASE_URL}/api/nodes/semantic-search\",\n                    params={\"q\": \"知识库怎么备份\", \"limit\": 5},\n                    headers=HEADERS, timeout=30)\nresp.raise_for_status()\nfor hit in resp.json():\n    print(round(hit[\"score\"], 3), hit[\"node\"][\"title\"], hit[\"snippet\"][:60])",
+          "java": "import java.net.URI;\nimport java.net.URLEncoder;\nimport java.net.http.*;\nimport java.nio.charset.StandardCharsets;\n\npublic class OpsWikiSemantic {\n    public static void main(String[] args) throws Exception {\n        String base = \"{{BASE_URL}}\";\n        String q = URLEncoder.encode(\"知识库怎么备份\", StandardCharsets.UTF_8);\n        HttpClient client = HttpClient.newHttpClient();\n        HttpRequest req = HttpRequest.newBuilder()\n                .uri(URI.create(base + \"/api/nodes/semantic-search?q=\" + q + \"&limit=5\"))\n                .header(\"X-API-Key\", \"{{KEY}}\")\n                .GET()\n                .build();\n        HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());\n        System.out.println(resp.statusCode());\n        System.out.println(resp.body());\n    }\n}"
+        }
+      ]
+    },
+    {
+      "id": "misc",
+      "label": { "zh": "辅助接口", "en": "Auxiliary" },
+      "blocks": [
+        {
+          "type": "paragraph",
+          "body": {
+            "zh": "以下几个只读接口常用于联通性自检与简单集成。",
+            "en": "These read-only endpoints are handy for connectivity checks and simple integrations."
+          }
+        },
+        {
+          "type": "endpoint",
+          "method": "GET",
+          "path": "/api/auth/me",
+          "summary": { "zh": "返回 Key 所属用户（自检 Key 是否有效）。", "en": "Return the key owner (quick validity check)." }
+        },
+        {
+          "type": "code",
+          "lang": "json",
+          "title": { "zh": "响应示例", "en": "Example response" },
+          "body": "{\n  \"id\": 1,\n  \"email\": \"you@example.com\",\n  \"nickname\": \"管理员\",\n  \"is_admin\": false,\n  \"is_active\": true,\n  \"must_change_password\": false\n}"
+        },
+        {
+          "type": "endpoint",
+          "method": "GET",
+          "path": "/api/users",
+          "summary": { "zh": "列出可分享的活跃用户（不含自己）。", "en": "List active users available for sharing (excluding yourself)." }
+        },
+        {
+          "type": "code",
+          "lang": "json",
+          "title": { "zh": "响应示例", "en": "Example response" },
+          "body": "{\n  \"users\": [\n    { \"id\": 3, \"nickname\": \"张三\", \"email\": \"zhangsan@example.com\", \"is_active\": true }\n  ]\n}"
+        },
+        {
+          "type": "endpoint",
+          "method": "GET",
+          "path": "/api/health",
+          "summary": { "zh": "无需鉴权的健康检查，只返回 {\"status\": \"ok\"}。", "en": "Unauthenticated health check, returns {\"status\": \"ok\"}." }
+        },
+        {
+          "type": "samples",
+          "curl": "curl -H \"X-API-Key: {{KEY}}\" \"{{BASE_URL}}/api/auth/me\"\ncurl -H \"X-API-Key: {{KEY}}\" \"{{BASE_URL}}/api/users\"\ncurl \"{{BASE_URL}}/api/health\"",
+          "python": "import requests\n\nBASE_URL = \"{{BASE_URL}}\"\nHEADERS = {\"X-API-Key\": \"{{KEY}}\"}\n\nme = requests.get(f\"{BASE_URL}/api/auth/me\", headers=HEADERS, timeout=15).json()\nprint(\"token owner:\", me[\"nickname\"] or me[\"email\"])\n\nusers = requests.get(f\"{BASE_URL}/api/users\", headers=HEADERS, timeout=15).json()\nprint(\"shareable users:\", [u[\"nickname\"] for u in users[\"users\"]])\n\nprint(requests.get(f\"{BASE_URL}/api/health\", timeout=5).json())",
+          "java": "import java.net.URI;\nimport java.net.http.*;\n\npublic class OpsWikiHealth {\n    public static void main(String[] args) throws Exception {\n        String base = \"{{BASE_URL}}\";\n        HttpClient client = HttpClient.newHttpClient();\n        HttpRequest me = HttpRequest.newBuilder()\n                .uri(URI.create(base + \"/api/auth/me\"))\n                .header(\"X-API-Key\", \"{{KEY}}\")\n                .GET()\n                .build();\n        System.out.println(client.send(me, HttpResponse.BodyHandlers.ofString()).body());\n\n        HttpRequest health = HttpRequest.newBuilder()\n                .uri(URI.create(base + \"/api/health\"))\n                .GET()\n                .build();\n        System.out.println(client.send(health, HttpResponse.BodyHandlers.ofString()).body());\n    }\n}"
+        }
+      ]
+    }
+  ]
+}

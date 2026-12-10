@@ -7,7 +7,7 @@
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&display=swap">
   <!-- Custom CSS -->
   <link rel="stylesheet" href="/static/css/style.css">
   <!-- KaTeX（LaTeX 公式渲染）样式 / KaTeX styles for LaTeX rendering -->
@@ -22,14 +22,29 @@
       </a>
     </div>
     <div class="topbar-right">
-      <span id="user-info" class="user-info"></span>
-      <button id="btn-fix-images" class="btn btn-sm" style="display:none" data-i18n="nav.fixImages">Fix images</button>
-      <button id="btn-admin" class="btn btn-sm btn-admin" style="display:none" data-i18n="nav.admin">User Management</button>
-      <button id="btn-logout" class="btn btn-sm btn-logout" style="display:none" data-i18n="nav.logout">Log out</button>
       <div class="lang-switch lang-switch--dark" data-lang-switch role="group" aria-label="Language">
         <span class="lang-switch-thumb" aria-hidden="true"></span>
         <button type="button" data-lang="zh" lang="zh-CN">中</button>
         <button type="button" data-lang="en" lang="en">EN</button>
+      </div>
+      <!-- 账号区：所有操作收进一个下拉，顶栏只留头像 + 语言 -->
+      <!-- Account area: every action lives in one dropdown; the bar keeps only avatar + language -->
+      <div id="user-menu" class="user-menu" style="display:none">
+        <button id="btn-user-menu" type="button" class="user-menu-trigger"
+                aria-haspopup="menu" aria-expanded="false"
+                data-i18n-aria="nav.menu" aria-label="Account menu">
+          <span class="user-avatar" id="user-avatar" aria-hidden="true"></span>
+          <span id="user-info" class="user-info"></span>
+          <svg class="user-menu-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div id="user-menu-pop" class="user-menu-pop" role="menu">
+          <button id="btn-profile" type="button" class="menu-item" role="menuitem" data-i18n="nav.profile">Account</button>
+          <button id="btn-api-docs" type="button" class="menu-item" role="menuitem" data-i18n="nav.apiDocs">API Docs</button>
+          <button id="btn-fix-images" type="button" class="menu-item" role="menuitem" data-i18n="nav.fixImages">Fix images</button>
+          <button id="btn-admin" type="button" class="menu-item" role="menuitem" data-i18n="nav.admin">User Management</button>
+          <div class="menu-divider" role="separator"></div>
+          <button id="btn-logout" type="button" class="menu-item menu-item--danger" role="menuitem" data-i18n="nav.logout">Log out</button>
+        </div>
       </div>
     </div>
   </header>
@@ -127,18 +142,20 @@
           <p data-i18n="editor.selectNode">Select a node to edit</p>
           <p class="editor-placeholder-hint" data-i18n="editor.selectHint">Left-click to select · right-click for actions</p>
         </div>
+        <!-- 编辑区 2.0：上方标题，下方分块编辑（块内直接写 Markdown，回车/失焦即渲染）
+             Editor 2.0: title on top, block editor below (write Markdown in place,
+             Enter or blur renders that block) -->
         <div id="split-editor" style="display:none; height: 100%;">
-          <div id="markdown-pane" class="split-pane">
-            <div class="pane-label" data-i18n="editor.paneMarkdown">Markdown</div>
-            <textarea id="markdown-editor" spellcheck="false"></textarea>
+          <div id="doc-title-bar">
+            <input id="doc-title-input" class="doc-title-input" type="text" autocomplete="off"
+                   data-i18n-placeholder="editor.titlePlaceholder" placeholder="Untitled" />
           </div>
-          <div id="split-divider" class="split-divider">
-            <div class="divider-handle"></div>
+          <div id="html-preview" class="block-stack">
+            <div id="block-list" class="block-list"></div>
           </div>
-          <div id="html-pane" class="split-pane">
-            <div class="pane-label" data-i18n="editor.panePreview">HTML preview</div>
-            <div id="html-preview" style="flex:1;overflow-y:auto;padding:20px;"></div>
-          </div>
+          <!-- 隐藏的 Markdown 源：保存 / 自动保存沿用原管线，用户不再看到该区域 -->
+          <!-- Hidden Markdown source: the save/autosave pipeline stays unchanged -->
+          <textarea id="markdown-editor" style="display:none" aria-hidden="true" spellcheck="false"></textarea>
         </div>
         <button id="btn-scroll-top" class="fab fab-scroll-top" type="button" data-i18n-title="editor.backToTop" title="Back to top" data-i18n-aria="editor.backToTop" aria-label="Back to top">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
@@ -176,7 +193,7 @@
       </div>
       <form id="login-form">
         <div class="form-field">
-          <input type="email" id="login-email" data-i18n-placeholder="auth.email" placeholder="Email" required />
+          <input type="text" id="login-email" data-i18n-placeholder="auth.identifier" placeholder="Email or username" autocomplete="username" required />
         </div>
         <div class="form-field">
           <input type="password" id="login-password" data-i18n-placeholder="auth.password" placeholder="Password" required />
@@ -192,6 +209,7 @@
       </form>
     </div>
     <div class="modal" id="register-modal" style="display:none">
+      <button type="button" class="btn-close modal-close-corner" id="register-close" data-i18n-aria="common.close" aria-label="Close">&times;</button>
       <div class="lang-switch" data-lang-switch role="group" aria-label="Language">
         <span class="lang-switch-thumb" aria-hidden="true"></span>
         <button type="button" data-lang="zh" lang="zh-CN">中</button>
@@ -200,12 +218,12 @@
       <div class="auth-logo">
         <span class="auth-brand">Ops<span class="auth-brand-sub">Wiki</span></span>
       </div>
-      <h2 data-i18n="auth.registerTitle">Create account</h2>
+      <h2 id="register-title" data-i18n="auth.registerTitle">Create account</h2>
       <form id="register-form">
         <div class="form-field">
           <input type="email" id="reg-email" data-i18n-placeholder="auth.email" placeholder="Email" required />
         </div>
-        <div class="form-field">
+        <div class="form-field" id="reg-password-field">
           <input type="password" id="reg-password" data-i18n-placeholder="auth.passwordMin" placeholder="Password (min 6 characters)" required />
         </div>
         <div class="form-field">
@@ -220,10 +238,13 @@
 
   <!-- Admin Modal -->
   <div id="admin-overlay" class="overlay" style="display:none">
-    <div class="modal modal-wide" id="admin-modal">
+    <div class="modal modal-xwide" id="admin-modal">
       <div class="modal-header">
         <h2 data-i18n="admin.title">User Management</h2>
         <button id="btn-close-admin" class="btn-close">&times;</button>
+      </div>
+      <div class="admin-toolbar">
+        <button id="btn-admin-create" class="btn btn-sm btn-primary" data-i18n="admin.createUser">New user</button>
       </div>
       <div id="admin-user-list" class="admin-user-list-scroll"></div>
     </div>
@@ -377,6 +398,142 @@
     </div>
   </div>
 
+  <!-- Bootstrap Admin Dialog（仅在管理员从未登录且仍为初始密码时出现）
+       Bootstrap dialog (only while the admin has never logged in and still uses
+       the initial password) -->
+  <div id="bootstrap-overlay" class="overlay" style="display:none">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 data-i18n="auth.bootstrapTitle">Initial administrator account</h3>
+        <button class="btn-close" data-close="bootstrap-overlay">&times;</button>
+      </div>
+      <p class="dialog-hint" data-i18n="auth.bootstrapHint">No administrator exists yet, so the initial account was created automatically:</p>
+      <div class="cred-box">
+        <code id="bootstrap-user"></code>
+        <code id="bootstrap-pass"></code>
+      </div>
+      <p class="dialog-hint dialog-hint--warn" data-i18n="auth.bootstrapWarn">Until the first login, anyone opening this site can see this hint. Log in and change the password immediately.</p>
+      <button id="btn-bootstrap-login" class="btn btn-primary btn-full" style="margin-top:16px" data-i18n="auth.bootstrapGo">Log in now</button>
+    </div>
+  </div>
+
+  <!-- Forced password change（不可关闭，改密成功后才能继续使用）
+       Forced password change (cannot be dismissed; required before continuing) -->
+  <div id="force-change-overlay" class="overlay" style="display:none">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 data-i18n="auth.forceChangeTitle">Set a new password</h3>
+      </div>
+      <p class="dialog-hint dialog-hint--warn" data-i18n="auth.forceChangeHint">This account still uses the initial password. You must set a new password before continuing.</p>
+      <form id="force-change-form">
+        <div class="form-field">
+          <input type="password" id="fc-current" data-i18n-placeholder="profile.currentPassword" placeholder="Current password" autocomplete="current-password" required />
+        </div>
+        <div class="form-field">
+          <input type="password" id="fc-new" data-i18n-placeholder="profile.newPassword" placeholder="New password (min 12 characters)" autocomplete="new-password" required />
+        </div>
+        <div class="form-field">
+          <input type="password" id="fc-confirm" data-i18n-placeholder="profile.confirmPassword" placeholder="Confirm new password" autocomplete="new-password" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full" data-i18n="auth.forceChangeSubmit">Save and continue</button>
+        <p class="auth-error" id="force-change-error"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Profile / Account（改密 + API Key 自助）
+       Profile / account (password change and self-service API key) -->
+  <div id="profile-overlay" class="overlay" style="display:none">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 data-i18n="profile.title">Account</h3>
+        <button class="btn-close" data-close="profile-overlay">&times;</button>
+      </div>
+      <div class="profile-section">
+        <label class="profile-label" data-i18n="profile.emailLabel">Email (login account)</label>
+        <div class="profile-value" id="profile-email"></div>
+        <label class="profile-label" data-i18n="profile.nicknameLabel">Nickname</label>
+        <div class="profile-row">
+          <input type="text" id="profile-nickname" class="profile-input" />
+          <button id="btn-profile-save" class="btn btn-sm" data-i18n="common.save">Save</button>
+        </div>
+      </div>
+      <div class="profile-section profile-divider">
+        <label class="profile-label" data-i18n="profile.changePwd">Change password</label>
+        <div class="form-field">
+          <input type="password" id="pf-current" data-i18n-placeholder="profile.currentPassword" placeholder="Current password" autocomplete="current-password" />
+        </div>
+        <div class="form-field">
+          <input type="password" id="pf-new" data-i18n-placeholder="profile.newPassword" placeholder="New password (min 12 characters)" autocomplete="new-password" />
+        </div>
+        <div class="form-field">
+          <input type="password" id="pf-confirm" data-i18n-placeholder="profile.confirmPassword" placeholder="Confirm new password" autocomplete="new-password" />
+        </div>
+        <button id="btn-pwd-save" class="btn btn-sm" data-i18n="profile.savePwd">Update password</button>
+        <p class="auth-error" id="pwd-error"></p>
+      </div>
+      <div class="profile-section profile-divider" id="profile-apikey-section">
+        <label class="profile-label" data-i18n="profile.apiKeyTitle">API Key (read-only)</label>
+        <p class="dialog-hint" id="apikey-hint" style="display:none"></p>
+        <div id="apikey-info" style="display:none">
+          <div class="key-row">
+            <span class="key-prefix" id="apikey-prefix"></span>
+            <button id="btn-apikey-regen" class="btn btn-sm" data-i18n="profile.apiKeyRegenerate">Regenerate</button>
+          </div>
+          <p class="dialog-hint" id="apikey-meta"></p>
+        </div>
+        <div id="apikey-plain" style="display:none">
+          <div class="key-row">
+            <code class="key-plain" id="apikey-plain-value"></code>
+            <button id="btn-apikey-copy" class="btn btn-sm" data-i18n="profile.copy">Copy</button>
+          </div>
+          <p class="dialog-hint dialog-hint--warn" data-i18n="profile.apiKeyOnce">Copy it now — the plaintext is shown only once and cannot be retrieved later.</p>
+        </div>
+        <button id="btn-profile-docs" type="button" class="btn btn-sm" style="margin-top:10px" data-i18n="profile.apiKeyDocs">View API docs</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin: edit user dialog -->
+  <div id="user-edit-overlay" class="overlay" style="display:none">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 data-i18n="admin.editTitle">Edit user</h3>
+        <button class="btn-close" data-close="user-edit-overlay">&times;</button>
+      </div>
+      <label class="profile-label" data-i18n="admin.thEmail">Email</label>
+      <div class="form-field">
+        <input type="text" id="user-edit-email" autocomplete="off" />
+      </div>
+      <p class="dialog-hint" id="user-edit-email-hint"></p>
+      <label class="profile-label" data-i18n="admin.thNickname">Nickname</label>
+      <div class="form-field">
+        <input type="text" id="user-edit-nickname" autocomplete="off" />
+      </div>
+      <label class="recursive-label" id="user-edit-admin-label">
+        <input type="checkbox" id="user-edit-admin" />
+        <span data-i18n="admin.isAdminLabel">Administrator role</span>
+      </label>
+      <p class="dialog-hint" data-i18n="admin.adminRoleHint">Administrators can manage every user. Assign carefully.</p>
+      <p class="dialog-hint dialog-hint--warn" id="user-edit-self-admin-hint" style="display:none" data-i18n="admin.selfAdminHint">You cannot revoke your own admin role.</p>
+      <button id="btn-user-edit-save" class="btn btn-primary btn-full" style="margin-top:16px" data-i18n="common.confirm">Confirm</button>
+      <p class="auth-error" id="user-edit-error"></p>
+    </div>
+  </div>
+
+  <!-- API 使用说明：Tab 分接口，含 curl / Python / Java 示例
+       API documentation: one tab per endpoint, with curl / Python / Java samples -->
+  <div id="api-docs-overlay" class="overlay" style="display:none">
+    <div class="modal modal-docs" id="api-docs-modal">
+      <div class="modal-header">
+        <h2 data-i18n="apiDocs.title">API documentation</h2>
+        <button class="btn-close" data-close="api-docs-overlay">&times;</button>
+      </div>
+      <div id="api-docs-tabs" class="api-docs-tabs" role="tablist"></div>
+      <div id="api-docs-body" class="api-docs-body" role="tabpanel"></div>
+    </div>
+  </div>
+
   <!-- Scripts -->
   <script src="/static/js/marked.min.js"></script>
   <!-- Mermaid 流程图 / 时序图等图表渲染 / Mermaid rendering for diagrams -->
@@ -394,6 +551,7 @@
   <script src="/static/js/semantic.js"></script>
   <script src="/static/js/images.js"></script>
   <script src="/static/js/app.js"></script>
+  <script src="/static/js/api_docs.js"></script>
 
 </body>
 </html>
