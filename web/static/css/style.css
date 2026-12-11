@@ -3127,6 +3127,172 @@ button:disabled {
   }
 }
 
+/* ============================================================
+   富文本编辑区（Vditor IR）/ Rich-text editing surface
+   ============================================================ */
+
+.rich-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--space-8);
+}
+
+.rich-editor .vditor {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100% !important;
+  border: 0;
+  background: transparent;
+}
+
+/* 工具栏与标题、正文同宽（880px 居中），不要横跨整个编辑区 */
+/* Keep the toolbar in the same centred 880px column as the title and body */
+.rich-editor .vditor-toolbar {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding-left: 0;
+  background: transparent;
+  border-bottom: 0;
+}
+
+.rich-editor .vditor-toolbar__item button {
+  color: var(--color-text-muted);
+}
+
+.rich-editor .vditor-toolbar__item button:hover {
+  color: var(--color-text-body);
+}
+
+.rich-editor .vditor-content {
+  background: transparent;
+}
+
+/* 编辑区占满剩余视口高度；底部呼吸留白挪到可滚动内容里，
+   这样 pre 本身是满高的滚动容器，而不是被 padding 挤矮 */
+/* Fill the remaining viewport height; the bottom breathing room lives inside
+   the scroll container instead of shrinking it */
+.rich-editor .vditor-ir {
+  max-width: 880px;
+  margin: 0 auto;
+  height: 100%;
+  padding: 0;
+}
+
+.rich-editor .vditor-ir > pre.vditor-reset {
+  height: 100%;
+  padding: var(--space-6) 0 28vh;
+  /* 聚焦/选区时保持纸面底色，不变白 */
+  /* Keep the paper background on focus/selection; never turn white */
+  background: transparent !important;
+  /* 隐藏滚动条但保留滚动能力 */
+  /* Hide the scrollbar while keeping the area scrollable */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.rich-editor .vditor-ir > pre.vditor-reset::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.rich-editor .vditor-content {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.rich-editor .vditor-content::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.rich-editor .vditor-reset {
+  font-family: var(--font-family);
+  font-size: var(--font-size-md);
+  line-height: 1.75;
+  color: var(--color-text-body);
+}
+
+/* 去掉编辑区的粗边框与聚焦底色，保持纸面观感 */
+/* Drop the focus frame and focus fill; keep the paper look */
+.rich-editor .vditor-ir:focus,
+.rich-editor .vditor-ir .vditor-reset:focus,
+.rich-editor .vditor-reset:focus,
+.rich-editor .vditor-ir > pre.vditor-reset:focus {
+  outline: none;
+  box-shadow: none;
+  background: transparent !important;
+}
+
+/* Mermaid / 图表预览不要被裁剪（不要改 svg 尺寸，Mermaid 自己按 max-width 缩放） */
+/* Never clip rendered diagrams; leave Mermaid's own max-width sizing intact */
+.rich-editor .vditor-ir__preview {
+  overflow: visible !important;
+  max-height: none !important;
+}
+
+/* 少数 Mermaid 图的 viewBox 偏小，允许内容溢出绘制，避免节点被裁 */
+/* Some Mermaid viewBoxes are too small; let content paint outside */
+.rich-editor .vditor-ir__preview svg {
+  overflow: visible !important;
+}
+
+.rich-editor .vditor-ir .vditor-reset > h1,
+.rich-editor .vditor-ir .vditor-reset > h2 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* 富文本模式下隐藏旧块编辑的格式化按钮与高亮搜索（Vditor 有自己的工具栏）
+   注意：工具栏在 #split-editor 之外，因此以编辑器容器为作用域 */
+body.rich-mode #md-toolbar .md-btn,
+body.rich-mode #highlight-input,
+body.rich-mode #hl-prev,
+body.rich-mode #hl-next,
+body.rich-mode #hl-count,
+body.rich-mode #btn-insert-image,
+#editor-container.rich-mode #md-toolbar .md-btn,
+#editor-container.rich-mode #highlight-input,
+#editor-container.rich-mode #hl-prev,
+#editor-container.rich-mode #hl-next,
+#editor-container.rich-mode #hl-count,
+#editor-container.rich-mode #btn-insert-image,
+#split-editor.rich-mode #md-toolbar .md-btn,
+#split-editor.rich-mode #highlight-input,
+#split-editor.rich-mode #hl-prev,
+#split-editor.rich-mode #hl-next,
+#split-editor.rich-mode #hl-count,
+#split-editor.rich-mode #btn-insert-image {
+  display: none !important;
+}
+
+/* 富文本模式：隐藏块栈（JS 也会切换，这里再兜一层） */
+#split-editor.rich-mode #html-preview {
+  display: none;
+}
+
+/* 富文本模式下，外层工具栏只保留右侧的保存提示与锁定按钮，收成一条窄带 */
+body.rich-mode #toolbar {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 var(--space-6);
+  background: transparent;
+  border-bottom: 0;
+}
+
+body.rich-mode #toolbar .toolbar-left {
+  display: none;
+}
+
+body.rich-mode .toolbar-right {
+  margin-left: auto;
+}
+
 /* 单块渲染失败：只破坏这一块，原始 Markdown 一并给出便于修复 */
 /* A failed block only breaks itself and shows its raw Markdown */
 .block-error {

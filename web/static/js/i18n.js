@@ -189,6 +189,7 @@ const I18n = (() => {
       // 编辑器 2.0 / Editor 2.0
       'editor.titlePlaceholder': 'Untitled title',
       'editor.blockError': 'This block failed to render',
+      'editor.richLoadFailed': 'Failed to load the rich-text editor',
       // 内置 API 文档 / In-app API docs
       'apiDocs.title': 'API documentation',
       'apiDocs.loading': 'Loading API documentation…',
@@ -497,6 +498,7 @@ const I18n = (() => {
       // 编辑器 2.0 / Editor 2.0
       'editor.titlePlaceholder': '未命名标题',
       'editor.blockError': '该段落渲染失败',
+      'editor.richLoadFailed': '富文本编辑器加载失败',
       // 内置 API 文档 / In-app API docs
       'apiDocs.title': 'API 使用说明',
       'apiDocs.loading': '正在加载接口说明…',

@@ -38,6 +38,8 @@ const WikiEditor = (() => {
   const MARKDOWN_SOURCE = document.getElementById('markdown-editor');
   const BLOCK_STACK = document.getElementById('html-preview');
   const BLOCK_LIST = document.getElementById('block-list');
+  const RICH_HOST = document.getElementById('vditor-editor');
+  const EDITOR_CONTAINER = document.getElementById('editor-container');
   const TITLE_INPUT = document.getElementById('doc-title-input');
   const PLACEHOLDER = document.getElementById('editor-placeholder');
   const SPLIT_EDITOR = document.getElementById('split-editor');
@@ -411,23 +413,6 @@ const WikiEditor = (() => {
     return changed;
   }
 
-  // 放弃编辑（Esc）：恢复原文
-  // Abandon the edit (Esc) and restore the original block
-  function cancelActive() {
-    if (activeIndex < 0 || !activeTextarea) return;
-    const index = activeIndex;
-    const el = blockElement(index);
-    activeIndex = -1;
-    activeTextarea = null;
-    if (el) {
-      el.classList.remove('is-editing');
-      paintBlock(el, blocks[index] || '');
-      scheduleMermaidFor(el);
-    }
-    syncSource();
-    if (getContent() === contentBackup) isDirty = false;
-  }
-
   function canEdit() {
     return !!(currentNodeId && isOwner);
   }
@@ -480,9 +465,11 @@ const WikiEditor = (() => {
     ta.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return;
 
+      // Esc：结束编辑并立即渲染（避免误触把刚写的内容丢掉）
+      // Esc finishes editing and renders right away; typed text is never lost
       if (e.key === 'Escape') {
         e.preventDefault();
-        cancelActive();
+        commitActive();
         return;
       }
 
@@ -522,16 +509,17 @@ const WikiEditor = (() => {
         return;
       }
 
-      // 回车：换行到下一块，同时固化当前块内容
-      // Enter: break to the next block and freeze the current content
+      // 回车：就在当前编辑框里换行（不重建 textarea）；列表/任务自动续写
+      // Enter inserts a newline in place (no textarea rebuild); list markers
+      // continue automatically
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        splitActiveBlock();
+        handleSmartEnter(ta);
         return;
       }
 
-      // Shift+回车：块内软换行（不固化），用于列表 / 代码等需要多行的结构
-      // Shift+Enter keeps a soft line break inside the block (lists, code, ...)
+      // Shift+回车：普通软换行（不续写标记、不空行），用于块内多行
+      // Shift+Enter inserts a plain line break without continuing markers
     });
 
     ta.addEventListener('keyup', () => {
@@ -635,39 +623,92 @@ const WikiEditor = (() => {
     return true;
   }
 
-  // 回车：在光标处切分当前块——左半立即固化渲染，右半成为下一块继续编辑
-  // Enter splits at the caret: the left half is frozen and rendered, the right
-  // half becomes the next block and keeps editing
-  function splitActiveBlock() {
-    if (activeIndex < 0 || !activeTextarea) return;
-    const index = activeIndex;
-    const ta = activeTextarea;
-    const raw = ta.value;
-    const caret = ta.selectionStart;
-    const left = raw.slice(0, caret).replace(/[ \t]+$/gm, '').replace(/\s+$/, '');
-    const right = raw.slice(caret).replace(/^\s+/, '');
-    // 空块里的回车：留在原地继续写，不产生空块
-    // Enter inside an empty block just keeps editing, never stacks empty blocks
-    if (!left && !right) return;
+  // ─── 智能回车 / Smart Enter ───
 
-    activeIndex = -1;
-    activeTextarea = null;
-    const el = blockElement(index);
-    blocks[index] = left;
-    if (el) {
-      el.classList.remove('is-editing');
-      paintBlock(el, left);
-      scheduleMermaidFor(el);
-    }
-    blocks.splice(index + 1, 0, right);
-    const fresh = document.createElement('div');
-    fresh.className = 'doc-block';
-    if (el && el.parentNode) el.parentNode.insertBefore(fresh, el.nextSibling);
-    else BLOCK_LIST.appendChild(fresh);
-    reindexBlocks();
+  // 在光标处插入文本，并把光标落到插入内容之后
+  // Insert text at the caret and place the caret right after it
+  function replaceSelection(text) {
+    const ta = activeTextarea;
+    if (!ta) return;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
+    const pos = start + text.length;
+    ta.selectionStart = ta.selectionEnd = pos;
+    autosizeTextarea(ta);
     syncSource();
     markDirty();
-    beginEdit(index + 1, 'start');
+  }
+
+  // 光标是否位于围栏代码块内部（``` / ~~~）
+  // Whether the caret sits inside a fenced code block
+  function inFencedCode(text, pos) {
+    let fence = '';
+    String(text).slice(0, pos).split('\n').forEach((line) => {
+      const m = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+      if (!m) return;
+      const ch = m[1][0];
+      if (!fence) fence = ch;
+      else if (fence === ch) fence = '';
+    });
+    return !!fence;
+  }
+
+  // 回车 = 在同一个编辑框里换行，不重建 textarea：
+  //   - 代码围栏内：普通换行
+  //   - 列表 / 任务清单：自动续写标记（有序列表数字递增），空项回车退出列表
+  //   - 引用：续写 “> ”
+  //   - 普通段落：空一行（等于新段落）
+  // Enter inserts a newline in place (no textarea rebuild): inside fenced code
+  // it is a plain newline; list, task and quote lines continue their marker
+  // (ordered numbers increment); an empty list item exits the list; plain text
+  // gets a blank line, i.e. a new paragraph.
+  function handleSmartEnter(ta) {
+    if (!ta) return;
+    if (!ta.value) return;                     // 空块回车不产生空行
+    if (ta.selectionStart !== ta.selectionEnd) {
+      replaceSelection('\n');
+      return;
+    }
+    if (inFencedCode(ta.value, ta.selectionStart)) {
+      replaceSelection('\n');
+      return;
+    }
+
+    const pos = ta.selectionStart;
+    const lineStart = ta.value.lastIndexOf('\n', pos - 1) + 1;
+    const nextBreak = ta.value.indexOf('\n', pos);
+    const lineEnd = nextBreak === -1 ? ta.value.length : nextBreak;
+    const line = ta.value.slice(lineStart, lineEnd);
+
+    const listMatch = /^(\s*)([-*+]|\d+\.)\s+(\[[ xX]\]\s+)?(.*)$/.exec(line);
+    if (listMatch) {
+      const indent = listMatch[1];
+      const marker = listMatch[2];
+      const isTask = !!listMatch[3];
+      const content = listMatch[4] || '';
+      if (!content.trim()) {
+        // 空的列表项：删掉标记本身、留一个空行，等于退出列表
+        // An empty item: drop the marker and keep a blank line (exits the list)
+        ta.value = ta.value.slice(0, lineStart) + ta.value.slice(lineEnd);
+        ta.selectionStart = ta.selectionEnd = lineStart;
+        autosizeTextarea(ta);
+        syncSource();
+        markDirty();
+        return;
+      }
+      const nextMarker = /^\d+\.$/.test(marker)
+        ? `${parseInt(marker, 10) + 1}.` : marker;
+      replaceSelection('\n' + indent + nextMarker + ' ' + (isTask ? '[ ] ' : ''));
+      return;
+    }
+
+    if (/^\s*>/.test(line) && line.replace(/^\s*>\s?/, '').trim()) {
+      replaceSelection('\n> ');
+      return;
+    }
+
+    replaceSelection('\n\n');
   }
 
   // ─── 行合并 / Merging adjacent blocks ───
@@ -886,8 +927,19 @@ const WikiEditor = (() => {
     if (!canEdit() || activeIndex >= 0) return;
     if (e.target.closest('.doc-block')) return;
     const last = blocks.length - 1;
-    if (last < 0) return;
-    if (!String(blocks[last] || '').trim()) beginEdit(last, 'end');
+    if (last >= 0 && !String(blocks[last] || '').trim()) {
+      beginEdit(last, 'end');
+      return;
+    }
+    // 点文档下方空白 → 末尾追加一个空块并进入编辑（继续写）
+    // Clicking the empty area below appends a fresh block and starts editing
+    blocks.push('');
+    const el = document.createElement('div');
+    el.className = 'doc-block';
+    el.dataset.index = String(blocks.length - 1);
+    BLOCK_LIST.appendChild(el);
+    markDirty();
+    beginEdit(blocks.length - 1, 'end');
   }
 
   // 不在编辑状态时直接粘贴：把剪贴板里的 Markdown 渲染成块追加到文末
@@ -1231,6 +1283,192 @@ const WikiEditor = (() => {
 
   // ─── 文档加载 / Loading a document ───
 
+  // ─── 富文本编辑面（Vditor IR）/ Rich-text editing surface ───
+
+  let vditor = null;
+  let vditorLang = '';
+  let vditorReady = false;
+  let pendingMarkdown = null;
+  let richMode = false;
+
+  // 富文本模式开关：同时标记编辑区容器，供外部工具栏隐藏用
+  // Toggle rich mode and mark the editor container so the outer toolbar can hide
+  function setRichMode(on) {
+    richMode = !!on;
+    SPLIT_EDITOR.classList.toggle('rich-mode', !!on);
+    if (EDITOR_CONTAINER) EDITOR_CONTAINER.classList.toggle('rich-mode', !!on);
+    // 工具栏在编辑器容器之外，用 body 级标记控制隐藏
+    // The toolbar lives outside the editor container, so mark the body
+    document.body.classList.toggle('rich-mode', !!on);
+  }
+  let suppressVditorInput = false;
+  let sourceSyncTimer = null;
+
+  // 动态加载 Vditor 样式，避免登录页也被 44KB 编辑器 CSS 影响
+  // Load the Vditor stylesheet lazily so the login page stays lean
+  function ensureVditorAssets() {
+    if (document.getElementById('vditor-css')) return;
+    const link = document.createElement('link');
+    link.id = 'vditor-css';
+    link.rel = 'stylesheet';
+    link.href = '/static/vendor/vditor/dist/index.css';
+    document.head.appendChild(link);
+  }
+
+  // 图片上传交给 Vditor 的 upload 钩子，仍然走本站 /api/images/upload
+  // Images are uploaded through our own endpoint via Vditor's upload hook
+  async function vditorUploadHandler(files) {
+    const succMap = {};
+    const errFiles = [];
+    for (const file of files) {
+      const formData = new FormData();
+      formData.append('file', file);
+      try {
+        const res = await fetch('/api/images/upload', { method: 'POST', body: formData });
+        if (!res.ok) { errFiles.push(file.name); continue; }
+        const data = await res.json();
+        succMap[file.name || 'image'] = data.url;
+      } catch (_) {
+        errFiles.push(file.name);
+      }
+    }
+    return { msg: '', code: 0, data: { errFiles, succMap } };
+  }
+
+  function currentVditorLang() {
+    return I18n.getLang() === 'zh' ? 'zh_CN' : 'en_US';
+  }
+
+  // 输入后 600ms 把富文本同步回隐藏的 Markdown 源（保存读的是源）
+  // Sync the rich text back to the hidden Markdown source shortly after typing
+  function scheduleSourceSync() {
+    clearTimeout(sourceSyncTimer);
+    sourceSyncTimer = setTimeout(() => {
+      if (vditor) MARKDOWN_SOURCE.value = vditor.getValue();
+    }, 600);
+  }
+
+  let vditorLoader = null;
+
+  // 懒加载 Vditor 主库：只有所有者进入编辑时才拉取，登录页/只读视图不加载
+  // Lazy-load the Vditor bundle: only when the owner opens the editor
+  function loadVditorLib() {
+    if (typeof Vditor !== 'undefined') return Promise.resolve();
+    if (vditorLoader) return vditorLoader;
+    ensureVditorAssets();
+    vditorLoader = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/static/vendor/vditor/dist/index.min.js';
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error('vditor load failed'));
+      document.head.appendChild(script);
+    });
+    return vditorLoader;
+  }
+
+  let richLoadToken = 0;
+
+  // 挂载富文本编辑面（库异步加载，用 token 防止切换文档时串内容）
+  // Mount the rich editor; a token prevents a stale document from winning the race
+  function mountRichEditor(markdown) {
+    const token = ++richLoadToken;
+    loadVditorLib().then(() => {
+      if (token !== richLoadToken || !isOwner) return;
+      ensureVditor();
+      setRichMarkdown(markdown || '');
+    }).catch(() => {
+      showToast(I18n.t('editor.richLoadFailed'), 'error');
+    });
+  }
+
+  function ensureVditor() {
+    if (vditor) return vditor;
+    if (typeof Vditor === 'undefined') return null;
+    ensureVditorAssets();
+    vditorLang = currentVditorLang();
+    suppressVditorInput = true;
+    vditor = new Vditor('vditor-editor', {
+      cdn: '/static/vendor/vditor',
+      mode: 'ir',
+      lang: vditorLang,
+      height: '100%',
+      cache: { enable: false },
+      placeholder: '',
+      toolbar: [
+        'undo', 'redo', '|',
+        'headings', 'bold', 'italic', 'strike', '|',
+        'list', 'ordered-list', 'check', '|',
+        'quote', 'line', 'code', 'inline-code', '|',
+        'table', 'link', 'upload',
+      ],
+      counter: { enable: false },
+      preview: {
+        // 编辑面用 Vditor 自带白名单消毒；只读视图仍走 marked + DOMPurify
+        // The editor uses Vditor's own whitelist sanitiser; the read-only view
+        // still renders through marked + DOMPurify
+        markdown: { sanitize: true },
+        math: { engine: 'KaTeX' },
+        theme: { current: 'light' },
+      },
+      upload: { accept: 'image/*', handler: vditorUploadHandler },
+      input: () => {
+        if (suppressVditorInput) return;
+        if (!currentNodeId) return;
+        isDirty = true;
+        scheduleAutoSave();
+        scheduleSourceSync();
+      },
+      // Vditor 初始化是异步的：初始化完成后再灌入待渲染的 Markdown
+      // Vditor initialises asynchronously; flush the pending Markdown afterwards
+      after: () => {
+        vditorReady = true;
+        if (pendingMarkdown !== null) {
+          const md = pendingMarkdown;
+          pendingMarkdown = null;
+          setRichMarkdown(md);
+        }
+      },
+    });
+    return vditor;
+  }
+
+  function destroyVditor() {
+    if (!vditor) return;
+    try { vditor.destroy(); } catch (_) {}
+    vditor = null;
+    vditorReady = false;
+    pendingMarkdown = null;
+    RICH_HOST.innerHTML = '';
+  }
+
+  function setRichMarkdown(markdown) {
+    if (!vditor) {
+      pendingMarkdown = markdown || '';
+      return;
+    }
+    if (!vditorReady) {
+      // 编辑器还没初始化完：先记住内容，等 after 回调再灌入
+      // Not initialised yet: remember the content and flush it in the after hook
+      pendingMarkdown = markdown || '';
+      MARKDOWN_SOURCE.value = markdown || '';
+      return;
+    }
+    suppressVditorInput = true;
+    vditor.setValue(markdown || '', true);
+    MARKDOWN_SOURCE.value = markdown || '';
+    setTimeout(() => { suppressVditorInput = false; }, 300);
+  }
+
+  // 语言切换后重建编辑器（Vditor 的界面文案在初始化时确定）
+  // Rebuild the editor after a language switch (Vditor fixes its copy at init)
+  function rebuildVditorForLang() {
+    if (!vditor || vditorLang === currentVditorLang()) return;
+    const md = vditor.getValue();
+    destroyVditor();
+    ensureVditor();
+    setRichMarkdown(md);
+  }
+
   function showPlaceholder() {
     currentNodeId = null;
     isDirty = false;
@@ -1241,6 +1479,9 @@ const WikiEditor = (() => {
     activeTextarea = null;
     BLOCK_LIST.innerHTML = '';
     MARKDOWN_SOURCE.value = '';
+    destroyVditor();
+    setRichMode(false);
+    RICH_HOST.style.display = 'none';
     if (TITLE_INPUT) { TITLE_INPUT.value = ''; TITLE_INPUT.disabled = true; }
     SPLIT_EDITOR.style.display = 'none';
     PLACEHOLDER.style.display = 'flex';
@@ -1305,6 +1546,9 @@ const WikiEditor = (() => {
       blocks.length = 0;
       BLOCK_LIST.innerHTML = '';
       MARKDOWN_SOURCE.value = '';
+      destroyVditor();
+      setRichMode(false);
+      RICH_HOST.style.display = 'none';
       setMdToolbarEnabled(false);
       if (BTN_INSERT_IMAGE) BTN_INSERT_IMAGE.style.display = 'none';
       READONLY_BADGE.style.display = 'none';
@@ -1322,39 +1566,45 @@ const WikiEditor = (() => {
     LOCK_OVERLAY.style.display = 'none';
     SPLIT_EDITOR.style.display = 'flex';
 
-    // 载入块模型并逐块渲染
-    // Load the block model and render every block independently
-    const parsed = splitIntoBlocks(markdown || '');
-    blocks.length = 0;
-    parsed.forEach((md) => blocks.push(md));
-    renderAllBlocks();
+    // 所有者：富文本编辑（Vditor IR）；非所有者：分块只读渲染（保留故障隔离）
+    // Owner: rich-text editing (Vditor IR). Non-owner: block-by-block read-only
+    // rendering, which keeps per-block failure isolation.
+    if (isOwner) {
+      setRichMode(true);
+      BLOCK_STACK.style.display = 'none';
+      RICH_HOST.style.display = '';
+      mountRichEditor(markdown || '');
+      setMdToolbarEnabled(true);
+      READONLY_BADGE.style.display = 'none';
+      BLOCK_LIST.classList.remove('is-readonly');
+      HIGHLIGHT_INPUT.value = '';
+      hlKeyword = '';
+      hlMatchCount = 0;
+      hlMatchIndex = 0;
+      updateHlNav();
+    } else {
+      setRichMode(false);
+      RICH_HOST.style.display = 'none';
+      destroyVditor();
+      BLOCK_STACK.style.display = '';
 
-    if (!isOwner) {
+      const parsed = splitIntoBlocks(markdown || '');
+      blocks.length = 0;
+      parsed.forEach((md) => blocks.push(md));
+      renderAllBlocks();
+
       setMdToolbarEnabled(false);
       BTN_INSERT_IMAGE.style.display = '';
       READONLY_BADGE.style.display = 'inline-flex';
       SHARE_BAR.style.display = 'none';
       SHARE_BAR.innerHTML = '';
       BLOCK_LIST.classList.add('is-readonly');
-    } else {
-      setMdToolbarEnabled(true);
-      READONLY_BADGE.style.display = 'none';
-      BLOCK_LIST.classList.remove('is-readonly');
+      if (hlKeyword) highlightKeyword(hlKeyword, false, false);
     }
 
     if (LOCK_BTN) {
       LOCK_BTN.style.display = isOwner ? '' : 'none';
       updateLockButton(!!lockedFlag, unlockedViewing);
-    }
-
-    // 空文档：所有者直接进入第一块编辑
-    // Empty document: the owner starts editing the first block right away
-    if (isOwner && blocks.length === 1 && !String(blocks[0] || '').trim()) {
-      beginEdit(0, 'end');
-    } else if (hlKeyword) {
-      // 若仍有搜索关键字，重新高亮（不滚动，避免跳动）
-      // Re-apply the highlight in the newly loaded document without scrolling
-      highlightKeyword(hlKeyword, false, false);
     }
 
     if (isOwner) renderShareBar(grantees || []);
@@ -1376,6 +1626,13 @@ const WikiEditor = (() => {
   }
 
   function getContent() {
+    // 富文本模式下以 Vditor 的 Markdown 为准；只读模式沿用块模型
+    // In rich mode Vditor is the source of truth; read-only mode uses the block model
+    if (richMode && vditor) {
+      const value = vditor.getValue();
+      MARKDOWN_SOURCE.value = value;
+      return value;
+    }
     return serializedContent();
   }
 
@@ -1675,7 +1932,10 @@ const WikiEditor = (() => {
 
   init();
 
-  I18n.onChange(() => updateLockButton(currentLocked, unlockedViewing));
+  I18n.onChange(() => {
+    updateLockButton(currentLocked, unlockedViewing);
+    rebuildVditorForLang();
+  });
 
   return { showPlaceholder, loadContent, saveCurrentNode: performSave, isUnsaved, getCurrentNodeId };
 })();

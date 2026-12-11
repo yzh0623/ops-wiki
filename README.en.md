@@ -4,7 +4,7 @@ English | [中文](README.md)
 
 A lightweight, open-box team wiki built on Flask with a single-page application front end.
 
-It organizes documents as a tree, gives you a **block-level WYSIWYG editor** (type directly; Enter renders in place, so you rarely stare at Markdown source), encrypts article content end to end, shares only with the people you choose, and ships with semantic search that runs locally on CPU plus a per-user read-only API key you can rotate yourself. No heavy wiki platform to deploy — it works for one person or a whole team.
+It organizes documents as a tree, gives you a **block-level WYSIWYG editor** (type like a normal editor — Enter only breaks the line, and the block is rendered when you leave it), encrypts article content end to end, shares only with the people you choose, and ships with semantic search that runs locally on CPU plus a per-user read-only API key you can rotate yourself. No heavy wiki platform to deploy — it works for one person or a whole team.
 
 ---
 
@@ -31,6 +31,45 @@ It organizes documents as a tree, gives you a **block-level WYSIWYG editor** (ty
 - **Public exposure is at your own risk**: This project is designed for personal / internal team use and has not been hardened for the public internet. **Do not expose it publicly.** The author accepts no responsibility for attacks, data leaks or any other loss resulting from doing so.
 - **Limitation of liability**: The code is provided "as is", with no guarantee that it is defect-free or suitable for any particular scenario. The author is not liable for any direct or indirect loss (including data loss, business interruption, or legal disputes) arising from use, deployment, or further development of this tool.
 - **Acceptance**: By using, modifying, distributing, or deploying this project, you confirm that you have fully understood and accepted this entire disclaimer.
+
+## Upgrade Notes — Dec 11, 2026: Rich-text editor (Vditor IR)
+
+> The block editor gave us segmented rendering and per-block failure isolation, but pressing Enter while writing a checklist kept splitting the block and moving focus. This release swaps the **editing surface** for the ready-made Vditor engine (IR instant rendering); the read-only view keeps the existing block renderer.
+
+### 1. Why a ready-made engine
+
+| Option | Verdict |
+|--------|---------|
+| Hand-written contenteditable | IME, undo, tables, formula/diagram carets — all on us. Dropped |
+| Toast UI / Quill / TipTap | Strong rich text, but Markdown storage, tables, math and Mermaid need heavy glue or a build step |
+| **Vditor 3.10.8 (MIT)** | Vendorable single bundle, no build; IR mode renders while you type; native KaTeX, Mermaid, tables, task lists and code highlighting; `getValue()` returns Markdown |
+
+The bundle (with unused lazy modules such as mathjax/echarts/graphviz trimmed) is vendored under `web/static/vendor/vditor/` (~11 MB), fully offline, never from a CDN.
+
+### 2. Editing experience
+
+- Type and see it render: `# ` heading, `- ` list, `- [ ]` checkbox, `$$` math, ```` ```mermaid ```` diagram
+- Enter is just a new paragraph / list item (Notion-style): no editor rebuild, no focus jump
+- Edit table cells in place; the toolbar covers undo/redo, headings, bold/italic/strikethrough, lists, tasks, quotes, code, tables, links and image upload
+- `Ctrl/⌘+S` saves immediately; the 60-second autosave, password lock, sharing, title rename and image upload pipelines are unchanged
+- Pasted / dragged / toolbar images still go through `/api/images/upload`
+
+### 3. Read-only view unchanged
+
+Non-owners still get **block-by-block rendering** (`marked` → KaTeX → DOMPurify → Mermaid), so a broken block only breaks itself. The editing surface renders the whole document through Vditor.
+
+### 4. Security and compatibility
+
+- CSP stays `script-src 'self'` with **three sha256 hashes for pinned vendor files** (Vditor injects its icon pack and i18n bundles inline); no `unsafe-inline`, no `eval`
+- The editor uses Vditor's own `sanitize: true`; **the read path still runs marked + DOMPurify**, so stored-XSS protection for readers is unchanged
+- Upgrading Vditor changes those hashes — recompute them or the toolbar icons and language packs get blocked
+- Editor assets are lazy-loaded: the login page and read-only views never fetch Vditor
+
+### 5. Verification
+
+Rich-text end-to-end 14/14 (instant rendering, lists, math, Mermaid, tables, save/reload, read-only split, no CSP violations, no console errors); account regression 33/33.
+
+**Limits**: the editing surface is whole-document, so it lacks the read path's per-block isolation; keyword highlighting is read-only; a few Mermaid diagrams report a too-small viewBox, handled with `overflow: visible` (may slightly overlap following content).
 
 ## Upgrade Notes — Dec 10, 2026: Account lifecycle · Editor 2.0 · Interface refresh
 
@@ -61,7 +100,7 @@ Supporting hardening: while an account is still on the initial password, **every
 | Layout | Markdown left / HTML preview right, draggable splitter | **Title on top, editor below**; the Markdown pane is no longer shown (it remains the hidden storage format) |
 | Render granularity | Whole page re-rendered on every keystroke | **Per block**: a broken block only shows its own error and raw text; everything else keeps rendering |
 | Editing | Edit the source | Click any block to edit it in place (no border, no fill, no placeholder text; typography and spacing identical to the rendered text — like writing on paper) |
-| Enter | Insert a newline only | **Enter = new line and freeze the current content** (split at the caret: the left part renders immediately, the right part continues editing); `Shift+Enter` keeps a soft line break |
+| Enter | Insert a newline only | **Enter inserts a newline in the same editor (no rebuild)**: lists and task lists continue their marker, an empty item exits the list; `Shift+Enter` is a plain line break; the block renders when you click elsewhere, blur or press `Esc` |
 | Backspace | Stops at the line start | **Backspace at the start merges with the previous line** (previous content preserved; keep pressing to delete it); `Delete` at the end pulls the next line in; code blocks and tables are never merged (structure protection) |
 | Tables | Clicking exposes the whole table source | **In-place cell editing**: edit inside the cell; `Enter` / `Tab` / blur writes back to Markdown; `Esc` cancels |
 | Paste | Inserted as raw source at the caret | **Pasted Markdown is rendered into blocks** (splits at the caret while editing, appends at the end otherwise) with a caret ready afterwards; `Ctrl/⌘+Shift+V` keeps it as source |
@@ -89,7 +128,7 @@ Saving, the 60-second autosave, `Ctrl/⌘+S`, password locks, sharing, image pas
 ### 5. Verification and compatibility
 
 - Account flow: 90 backend checks and 33 real-browser end-to-end checks passed (rate limiting 429, CSRF 403, security headers, immediate session/key invalidation, the 8 read-only API-key cases, six documentation tabs with curl/Python/Java samples rendering)
-- Editor: 40 real-browser checks passed (Enter freeze, Backspace merge, table cells, paste rendering, isolated failures, render persistence after reload, read-only view)
+- Editor: 45 real-browser checks passed (list continuation on Enter, Backspace merge, table cells, paste rendering, isolated failures, render persistence after reload, read-only view)
 - `python scripts/check_i18n.py` passes (285 keys per language)
 - Compatibility: existing databases get the new columns and keys on startup; session login, encryption, permission filtering, locked-article exclusion and the read-only API guard are untouched
 
@@ -131,7 +170,7 @@ Saving, the 60-second autosave, `Ctrl/⌘+S`, password locks, sharing, image pas
 | Database | SQLite (WAL mode) + the `sqlite-vec` vector extension |
 | Encryption | `cryptography`: AES-256-GCM + RSA-2048 hybrid encryption |
 | Semantic search | `transformers` + `torch` (CPU) running a local `Qwen3-Embedding-0.6B` |
-| Front end | Vanilla JS (no framework, no build step) with a hand-written block editor; `marked` / `mermaid` / `katex` / DOMPurify are vendored locally for offline use; fonts come from Google Fonts (Plus Jakarta Sans + Fraunces) |
+| Front end | Vanilla JS (no framework, no build step). Editing uses a vendored **Vditor 3.10.8** (IR rich text, MIT); read-only rendering keeps the in-house block pipeline (`marked` / `mermaid` / `katex` / DOMPurify, all vendored); fonts come from Google Fonts |
 | Document parsing | `python-docx` (Word), `openpyxl` (Excel) |
 
 ## Features
@@ -143,39 +182,30 @@ Saving, the 60-second autosave, `Ctrl/⌘+S`, password locks, sharing, image pas
 - Ctrl+Click multi-select for batch operations
 - Unique titles between siblings
 
-### Block editor (WYSIWYG)
+### Rich-text editor (Vditor IR)
 
-The document is split into blocks on blank lines; each block renders independently (`marked` → KaTeX → DOMPurify → Mermaid). The title sits above and can be edited directly; the body below reads like paper:
+The editing surface is a single rich-text canvas (IR instant rendering, Notion/Typora style): write and see it take shape. Readers still get block-by-block rendering:
 
-- **Click to edit**: click any paragraph or heading and it becomes an editor in place — no border, no fill, no placeholder, typography identical to the rendered text
-- **Enter freezes**: split at the caret — the left part renders immediately, the right part continues on the next line; `Shift+Enter` inserts a soft line break inside the block (for lists, code, multi-line formulas)
-- **Backspace merges**: at the line start it merges with the previous line (previous content preserved; keep pressing to delete characters); `Delete` at the end pulls the next line in; code blocks and tables are never merged (structure protection)
-- **Table cells**: click a cell and edit it in place; `Enter` saves and renders, `Tab` jumps to the next cell, blur saves automatically, `Esc` cancels — the Markdown source is updated behind the scenes and the whole table is never exposed
-- **Paste renders**: pasted Markdown immediately becomes headings/lists/tables/formulas/diagrams (split at the caret while editing, appended at the end otherwise) with a caret ready afterwards; `Ctrl/⌘+Shift+V` keeps it as source
-- **Isolated failures**: a broken block (e.g. invalid Mermaid) shows its own error and raw text; the rest of the document keeps rendering
-- **Inline title editing**: change the title bar text; Enter or blur saves and refreshes the sidebar tree
+- **Instant rendering**: `# ` heading, `- ` list, `- [ ]` checkbox, `> ` quote, ```` ``` ```` code block, `$...$` inline math, `$$` display math, ```` ```mermaid ```` diagram
+- **Enter creates a new paragraph / list item** — no editor rebuild, no focus jump (this is what makes checklists usable)
+- **Tables** are edited inside their cells; the toolbar covers undo/redo, headings, bold/italic/strikethrough, lists, tasks, quotes, code, tables, links and image upload
+- **Title bar** edits the document title directly; Enter or blur saves and refreshes the sidebar
+- **Saving**: `Ctrl/⌘+S` saves immediately; one minute after you stop typing it autosaves; the toolbar shows the save status and fades it out after 5 seconds
+- **Keyword highlighting** is available in the read-only view (the editor manages its own selection)
+- **LaTeX / Mermaid**: `$E=mc^2$`, `$$ ... $$`, fenced ```` ```mermaid ```` blocks; rendered by KaTeX/Mermaid, and a syntax error falls back to source instead of breaking the page
+- **Read-only isolation**: non-owners still render block by block (`marked → KaTeX → DOMPurify → Mermaid`), so a broken block only breaks itself
 
-Keyboard and formatting:
+Keyboard:
 
 | Action | Effect |
 |--------|--------|
-| `Enter` | Break to the next block (current content frozen and rendered) |
-| `Shift+Enter` | Soft line break inside the block |
-| `Backspace` (line start) | Merge with the previous line |
-| `Delete` (line end) | Merge the next line in |
-| `Tab` | Insert two spaces |
+| `Enter` | New paragraph / continue the list item |
+| `Tab` / `Shift+Tab` | Indent / outdent lists |
 | `Ctrl/⌘+B` / `Ctrl/⌘+I` | Bold / italic |
+| `Ctrl/⌘+Z` / `Shift+Ctrl/⌘+Z` | Undo / redo |
 | `Ctrl/⌘+S` | Save now |
-| `Esc` | Abandon the edit and restore the rendered block |
-| `Ctrl/⌘+Shift+V` | Paste as raw Markdown |
 
-- The toolbar still offers bold / italic / underline / strikethrough / inline code / H1-H3 / quote / lists / task list / code block / link / divider / image
-- Keyword highlighting works block by block, with previous/next navigation
-- Autosave: one minute after you stop typing it saves silently; a green check plus a label appears on the right of the toolbar ("Saved" / "Autosaved") and fades out after 5 seconds
-- A warning still appears if you leave the page with unsaved changes
-- Mermaid diagrams (v12): use a ```` ```mermaid ```` fenced block (flowchart / sequence / class / state / ER / gantt / pie / journey / gitGraph / mindmap / timeline / quadrant / sankey / xychart / requirement / architecture / block / packet / kanban, etc.) and it renders as a vector diagram; node labels are SVG text, so they survive DOMPurify and stay visible
-- LaTeX math: inline with `$E=mc^2$`, display with `$$ \int_0^1 x^2\,dx=\frac13 $$`, rendered by KaTeX; a malformed formula falls back to plain text instead of breaking the whole block
-- Long content adapts: table cells wrap and images scale to the container, with no horizontal overflow
+- Long content adapts: table cells wrap and images scale to the container
 
 ### File import
 - Import .doc / .docx (Word), .xlsx (Excel), .txt, .md and common source files
@@ -454,7 +484,7 @@ ops-wiki/
 │   │   └── index.html      # SPA entry (login/register, editor, dialogs)
 │   └── static/
 │       ├── css/style.css   # global styles
-│       ├── vendor/         # vendored front-end deps (mermaid, katex and fonts) for offline use
+│       ├── vendor/         # vendored front-end deps (vditor, mermaid, katex, purify and fonts), offline
 │       └── js/             # front-end logic: i18n / api / auth / editor / tree / semantic / app
 └── (outside the repo; see _ASSET_ROOT in config.py)
     ├── db/ops-wiki/wiki.sqlite   # SQLite database (created automatically)
@@ -620,6 +650,17 @@ It also scans JS template literals: if `I18n.t()` appears in the **literal-text*
 - API key plaintext appears only once (only the sha256 hash is stored); losing it means regenerating. Old keys can still be revoked with the CLI.
 - The bootstrap admin is the only account allowed an empty email: it logs in via the `admin` alias until an email is bound, then email-only; while unbound its admin role cannot be revoked (that would lock it out).
 - `123456` is just a bootstrap value: change it to a new password of 12+ characters that differs from the initial password, the current one and the account name.
+- **The Vditor bundle is ~11 MB vendored** (`web/static/vendor/vditor/`, unused lazy modules trimmed); it is fully offline and never loaded from a CDN.
+- After upgrading Vditor you must recompute the three CSP hashes or the toolbar icons and i18n bundles get blocked:
+  ```bash
+  cd web/static/vendor/vditor/dist/js
+  for f in icons/ant.js i18n/zh_CN.js i18n/en_US.js; do
+    printf '%s sha256-%s\n' "$f" "$(openssl dgst -sha256 -binary "$f" | openssl base64 -A)"
+  done
+  ```
+  Put the output into `script-src` in `src/ops_wiki/core/app.py::_APP_CSP` (whitelist only these files; never `unsafe-inline`).
+- The editing surface renders the whole document (Vditor), so it lacks the read path's per-block isolation; keyword highlighting is read-only.
+- The editor's XSS filtering comes from Vditor's `sanitize: true`; **the read path still runs marked + DOMPurify**, so stored-XSS protection for readers is unchanged.
 
 ## Public-access security model (quick tunnel)
 

@@ -153,6 +153,10 @@
           <div id="html-preview" class="block-stack">
             <div id="block-list" class="block-list"></div>
           </div>
+          <!-- 富文本编辑区（Vditor IR）：所有者编辑时使用，只读视图仍走上面的分块渲染 -->
+          <!-- Rich-text editing surface (Vditor IR) for the owner; readers keep the
+               block-by-block renderer above for failure isolation -->
+          <div id="vditor-editor" class="rich-editor" style="display:none"></div>
           <!-- 隐藏的 Markdown 源：保存 / 自动保存沿用原管线，用户不再看到该区域 -->
           <!-- Hidden Markdown source: the save/autosave pipeline stays unchanged -->
           <textarea id="markdown-editor" style="display:none" aria-hidden="true" spellcheck="false"></textarea>

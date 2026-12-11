@@ -28,9 +28,18 @@ logger = logging.getLogger(__name__)
 # KaTeX/Mermaid 的内联样式需要 style-src 'unsafe-inline'。
 # Global CSP: there are no inline <script> blocks, so scripts stay same-origin;
 # KaTeX/Mermaid need inline styles.
+# 说明：Vditor（富文本编辑器）用「XHR 取内容 + 内联 <script> 注入」加载图标与语言包，
+# 因此 script-src 额外放行这几个 vendor 文件的 sha256 哈希（固定版本，哈希稳定）。
+# 不使用 'unsafe-inline'，也不允许任何非白名单内联脚本执行。
+# Note: Vditor loads its icon pack and i18n bundle by injecting inline <script>
+# elements. Only the sha256 hashes of those pinned vendor files are whitelisted;
+# 'unsafe-inline' is deliberately not used.
 _APP_CSP = (
     "default-src 'self'; "
-    "script-src 'self'; "
+    "script-src 'self' "
+    "'sha256-kLMTdbP3pLQRHzI4AYMXim60x6usVWoGAc2ydjKVFcc=' "  # icons/ant.js
+    "'sha256-P3x3+5ZZ+a0Jm6wMRWn9tUY96AbOthF7BWTsryY1SA4=' "  # i18n/zh_CN.js
+    "'sha256-QjQzPOH1fvSc/65ML5nIC/Jn2kC6DHQNkaNDFeSQMhQ='; "  # i18n/en_US.js
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     "font-src 'self' https://fonts.gstatic.com; "
     "img-src 'self' data: https:; "

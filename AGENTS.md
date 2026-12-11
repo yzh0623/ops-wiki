@@ -2,7 +2,7 @@
 
 > **上级文件：** `../AGENTS.md`（全局宪法）。本文件是它在 ops-wiki 的落地细则。
 > **冲突时：** 用户当前指令 > `../AGENTS.md` > 本文件 > 现有代码。
-> **修订：** 2026-12-10（账号闭环 / 编辑器 2.0 / 设计基线）。
+> **修订：** 2026-12-11（账号闭环 / 富文本编辑 Vditor / 设计基线）。
 
 ---
 
@@ -24,7 +24,7 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 | 存储 | SQLite（WAL）：`/home/ubuntu/prod/data/ops-wiki/db/wiki.sqlite`；图片 `/home/ubuntu/prod/data/ops-wiki/imgs/`（`core/config.py::_ASSET_ROOT`） |
 | 语义检索 | sqlite-vec + 本地 Qwen3-Embedding-0.6B（CPU，1024 维），模型在 `~/Documents/modelscope/qwen/embedding` |
 | 内容加密 | AES-256-GCM + RSA-2048；article 自动加密；锁定文章排除出检索 |
-| 前端 | 原生 JS（无框架/无构建）；**块级编辑器**（自研）+ 账号下拉 + Ink & Paper 设计令牌 |
+| 前端 | 原生 JS（无框架/无构建）；**编辑面 = 本地化 Vditor 3.10.8（IR 富文本，MIT）**；**只读面 = 自研分块渲染**（marked/KaTeX/DOMPurify/Mermaid）；账号下拉 + Ink & Paper 设计令牌 |
 | 端口 | 5100；**监听地址由 `.env` 的 `OPS_WIKI_HOST` 决定，当前生产为 `0.0.0.0:5100`、`OPS_WIKI_TUNNEL=0`——这是用户明确要求的配置（家庭网络直连），禁止改回 `127.0.0.1` 或擅自开/关隧道**。外网暴露的安全边界由云安全组 / 强口令 / 可选 HTTPS 反代承担；如需调整绑定或隧道，先问用户 |
 
 ---
@@ -120,12 +120,17 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 
 - 后端 90 项 + 浏览器 30 项（临时空库 + Playwright 的一次性脚本，未纳入仓库）。至少覆盖：引导弹窗只出现到首登、别名绑定后失效、邮箱不可解绑、重置后强制改密、初始密码写拦截 403、角色指派/收回、停用后 Session 与 Key 立即失效。
 
-### 4.3 编辑器架构基线（2026-12-10 起）
+### 4.3 编辑器架构基线（2026-12-11 起：编辑面 Vditor，只读面分块）
 
 - **唯一存储格式仍是 Markdown**：`#markdown-editor` 是隐藏的源缓存；`WikiEditor.loadContent(nodeId, markdown, grantees, isOwner, locked, unlocked, title)` 的第 7 个参数是标题（4 处调用点必须同步）。
 - **块模型**：按空行切块（代码围栏、独立 `$$` 行内部不切）；`blocks[]` 即文档；`serializedContent()` 负责序列化（空块丢弃）。编辑器 DOM：`#doc-title-bar > #doc-title-input` + `#html-preview.block-stack > #block-list > .doc-block`。
 - **逐块渲染**：`marked → KaTeX 扩展 → DOMPurify → Mermaid`，统一入口 `paintBlock(el, md, html?)`；单块异常只降级该块（`.block-error`），**禁止**回退为整页重渲染。
-- **交互语义**：点击块 → 就地 textarea（无边框/无底色/无占位/无焦点环，排版与正文一致）；`Enter` 在光标处切分（左半固化渲染、右半续写）、`Shift+Enter` 软换行、行首 `Backspace` 合并上一块、行尾 `Delete` 并入下一块、`Esc` 放弃；代码块/表格不参与行合并；空块回车不堆叠。
+- **编辑面（所有者）= Vditor IR**：懒加载 `web/static/vendor/vditor/dist/index.min.js`（`cdn: '/static/vendor/vditor'`，禁止 CDN）；`getValue()` 是唯一内容源，`setValue()` 灌入；`input` 事件 → `markDirty` + 600ms 同步回隐藏的 `#markdown-editor`；`after` 回调前只缓存待灌入内容（初始化是异步的）。
+- **只读面（非所有者）= 分块渲染**：`marked → KaTeX → DOMPurify → Mermaid`，逐块隔离；`#html-preview` 与 `#vditor-editor` 二选一显示，`body.rich-mode` 控制外层工具栏隐藏。
+- **CSP 哈希白名单**：Vditor 用「XHR + 内联注入」加载图标与语言包，`script-src` 只放行 `icons/ant.js`、`i18n/zh_CN.js`、`i18n/en_US.js` 的 sha256；**升级 Vditor 后必须重算并替换**（命令见 README），禁止改用 `unsafe-inline` / `eval`。
+- **图片**：Vditor `upload.handler` → `/api/images/upload`；返回值必须是 `{msg, code:0, data:{errFiles, succMap}}`。
+- **高亮搜索**只在只读视图可用；编辑态隐藏旧 `#md-toolbar` 的格式化按钮与高亮控件。
+- **编辑区布局**：`.rich-editor` 占满标题栏以下的剩余视口高度并随窗口 resize（flex + 100%）；滚动容器是 `pre.vditor-reset`（满高、`padding-bottom` 做呼吸留白），**必须隐藏滚动条**（`scrollbar-width:none` + `::-webkit-scrollbar`），聚焦/选区时底色保持纸面透明、**不得变白**；Vditor 工具栏必须与标题、正文同宽（880px 居中），不得横跨整个编辑区。
 - **表格**：单元格就地 `input`，`Enter`/`Tab`/失焦按行映射写回 Markdown（`| … |` 重建），`Esc` 取消；行内 Markdown 用 `marked.parseInline` + DOMPurify。
 - **粘贴**：文本 Markdown 走 `insertPastedMarkdown()` 切块渲染（编辑态按光标拆分、非编辑态追加文末）；`Ctrl/⌘+Shift+V` 保留源码；图片仍走上传。
 - **安全**：每块渲染结果必须过 DOMPurify；Mermaid 保持 `securityLevel:'antiscript'` 且 SVG 再过 DOMPurify，`htmlLabels:false`（顶层 + `flowchart` 两层）以保证节点文字走 SVG `<text>`（`foreignObject` 内容会被 DOMPurify 清空）；DOMPurify 缺失时 fail closed。**禁止**为修渲染而放宽消毒。
@@ -179,7 +184,8 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 - ❌ 移除/绕过初始密码写拦截（`_enforce_initial_password_change`），或把强制改密降级为可关闭的前端弹窗。
 - ❌ 允许解绑邮箱、允许取消自己的管理员、允许取消未绑定邮箱管理员的角色（否则账号锁死）。
 - ❌ 绕过 `provision_user()` 建号（漏掉 RSA 密钥对 / 强制改密标记 / API Key 预置）。
-- ❌ 把逐块渲染回退成整页重渲染，或移除块级 DOMPurify / Mermaid 消毒 / DOMPurify 缺失时的 fail closed。
+- ❌ 把**只读**逐块渲染回退成整页重渲染，或移除阅读路径的 DOMPurify / Mermaid 消毒 / DOMPurify 缺失时的 fail closed。
+- ❌ 从 CDN 引入 Vditor（必须本地 vendor），或移除 CSP 里的三个 sha256 哈希、改用 `unsafe-inline`/`eval`。
 - ❌ 通过任何接口把 API Key 明文返回给非本人（包括管理端列表、日志、前端缓存）。
 - ❌ 在 API 文档（JSON / 界面 / README）里宣称可写能力，或文档所列接口与实际权限不一致；❌ 把真实 API Key 写进示例、截图或仓库。
 - ❌ 在顶栏恢复多个并列操作按钮，或绕过设计令牌散落硬编码配色。
