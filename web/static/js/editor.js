@@ -1316,23 +1316,46 @@ const WikiEditor = (() => {
   }
 
   // 图片上传交给 Vditor 的 upload 钩子，仍然走本站 /api/images/upload
-  // Images are uploaded through our own endpoint via Vditor's upload hook
+  // Images are uploaded through our own endpoint via Vditor's upload hook.
+  // 注意：Vditor 不会处理 handler 的返回值（只把返回的字符串当错误提示），
+  // 所以上传成功后必须由 handler 自己把图片插入编辑器。
+  // Note: Vditor ignores the handler's return value (a returned string is only
+  // shown as an error tip), so the handler must insert the images itself.
   async function vditorUploadHandler(files) {
-    const succMap = {};
-    const errFiles = [];
+    const docId = currentNodeId;
+    const editorRef = vditor;
+    const uploaded = [];
+    let failed = 0;
     for (const file of files) {
       const formData = new FormData();
       formData.append('file', file);
       try {
         const res = await fetch('/api/images/upload', { method: 'POST', body: formData });
-        if (!res.ok) { errFiles.push(file.name); continue; }
+        if (!res.ok) { failed++; continue; }
         const data = await res.json();
-        succMap[file.name || 'image'] = data.url;
+        if (!data || !data.url) { failed++; continue; }
+        // alt 文本里不能出现 Markdown 方括号或换行，避免破坏图片语法
+        // Alt text cannot contain Markdown brackets or line breaks
+        const alt = String(file.name || 'image').replace(/[\[\]\r\n]/g, ' ');
+        uploaded.push(`![${alt}](${data.url})`);
       } catch (_) {
-        errFiles.push(file.name);
+        failed++;
       }
     }
-    return { msg: '', code: 0, data: { errFiles, succMap } };
+    // 上传期间可能已切换文档：只把结果插回仍处于同一文档的编辑器
+    // The user may switch documents mid-upload; only insert if still on the same one
+    let inserted = false;
+    if (uploaded.length && docId && currentNodeId === docId && vditor === editorRef && vditorReady) {
+      vditor.insertMD(uploaded.join('\n') + '\n');
+      markDirty();
+      scheduleSourceSync();
+      inserted = true;
+    }
+    if (failed > 0) {
+      showToast(I18n.t('editor.imageUploadPartial', { failed }), 'error');
+    } else if (inserted) {
+      showToast(I18n.t('editor.imageInserted'), 'success');
+    }
   }
 
   function currentVditorLang() {
