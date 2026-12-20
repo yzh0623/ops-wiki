@@ -1,6 +1,6 @@
 '''
-认证与请求安全工具：TOTP、滑动窗口限流、客户端 IP、同源校验、密码强度。
-Auth/request security helpers: TOTP, sliding-window rate limiting, client IP,
+认证与请求安全工具：滑动窗口限流、客户端 IP、同源校验、密码强度。
+Auth/request security helpers: sliding-window rate limiting, client IP,
 same-origin checks and password strength.
 
 只使用 Python 标准库，避免为公网访问新增运行时依赖。
@@ -8,73 +8,12 @@ Standard library only, so public exposure does not add runtime dependencies.
 '''
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
-import struct
 import threading
 import time
 from collections import OrderedDict, deque
-from urllib.parse import quote, urlparse
+from urllib.parse import urlparse
 
 from flask import request
-
-
-# ─── TOTP（RFC 6238，SHA-1 / 6 位 / 30 秒） ───
-# ─── TOTP (RFC 6238, SHA-1 / 6 digits / 30 seconds) ───
-
-def generate_totp_secret() -> str:
-    '''生成 160-bit base32 TOTP 密钥（不带 padding）。/ Return a 160-bit base32 TOTP secret (no padding).'''
-    return base64.b32encode(bytes(_random_bytes(20))).decode('ascii').rstrip('=')
-
-
-def _random_bytes(size: int) -> bytes:
-    # 独立函数便于测试替换，同时保持 secrets 的密码学随机性
-    # Standalone helper so tests can patch it while keeping secrets-grade randomness
-    import secrets
-    return secrets.token_bytes(size)
-
-
-def _decode_totp_secret(secret: str) -> bytes:
-    normalized = (secret or '').strip().replace(' ', '').upper()
-    padding = '=' * ((8 - len(normalized) % 8) % 8)
-    return base64.b32decode(normalized + padding, casefold=True)
-
-
-def totp_at(secret: str, counter: int) -> str:
-    '''计算指定时间计数器对应的 6 位 TOTP。/ Compute the 6-digit TOTP for a time counter.'''
-    key = _decode_totp_secret(secret)
-    digest = hmac.new(key, struct.pack('>Q', counter), hashlib.sha1).digest()
-    offset = digest[-1] & 0x0F
-    value = struct.unpack('>I', digest[offset:offset + 4])[0] & 0x7FFFFFFF
-    return f'{value % 1_000_000:06d}'
-
-
-def verify_totp(secret: str, code: str, window: int = 1, at: float | None = None) -> bool:
-    '''校验 TOTP；默认允许前后各一个 30 秒窗口。/ Verify a TOTP with a ±1 window of 30 seconds.'''
-    if not secret:
-        return True
-    digits = ''.join(ch for ch in (code or '') if ch.isdigit())
-    if len(digits) != 6:
-        return False
-    now = time.time() if at is None else at
-    counter = int(now // 30)
-    try:
-        return any(
-            hmac.compare_digest(totp_at(secret, counter + delta), digits)
-            for delta in range(-window, window + 1)
-        )
-    except Exception:
-        return False
-
-
-def provisioning_uri(secret: str, account: str, issuer: str = 'OpsWiki') -> str:
-    '''生成可直接导入 Authenticator 的 otpauth:// URI。'''
-    label = quote(f'{issuer}:{account}', safe='')
-    return (
-        f'otpauth://totp/{label}?secret={secret}'
-        f'&issuer={quote(issuer, safe="")}&algorithm=SHA1&digits=6&period=30'
-    )
 
 
 # ─── 客户端 IP / Client IP ───

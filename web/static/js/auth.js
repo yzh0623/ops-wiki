@@ -1,7 +1,6 @@
 const Auth = (() => {
   let currentUser = null;
   let registrationEnabled = false;
-  let totpRequired = true;
   // 空库引导信息（仅当管理员从未登录且仍为初始密码时由后端返回）
   // Bootstrap info (returned only while the admin has never logged in and
   // still uses the initial password)
@@ -19,21 +18,17 @@ const Auth = (() => {
       if (!res.ok) throw new Error('config failed');
       const data = await res.json();
       registrationEnabled = !!data.registration_enabled;
-      totpRequired = !!data.totp_required;
       bootstrap = data.bootstrap || null;
     } catch (_) {
-      // 配置读取失败时保守处理：显示 TOTP，隐藏注册入口，不显示引导提示
-      // Fail safe: show TOTP, hide registration and the bootstrap hint
+      // 配置读取失败时保守处理：隐藏注册入口，不显示引导提示
+      // Fail safe: hide registration and the bootstrap hint
       registrationEnabled = false;
-      totpRequired = true;
       bootstrap = null;
     }
     applyConfig();
   }
 
   function applyConfig() {
-    const totpField = document.getElementById('login-totp-field');
-    if (totpField) totpField.style.display = totpRequired ? '' : 'none';
     const registerSwitch = document.getElementById('register-switch');
     if (registerSwitch) registerSwitch.style.display = registrationEnabled ? '' : 'none';
     if (!registrationEnabled) {
@@ -361,7 +356,6 @@ const Auth = (() => {
       e.preventDefault();
       const account = document.getElementById('login-email').value;
       const password = document.getElementById('login-password').value;
-      const totp = document.getElementById('login-totp').value.trim();
       const errorEl = document.getElementById('login-error');
       errorEl.textContent = '';
 
@@ -369,14 +363,13 @@ const Auth = (() => {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: account, password, totp }),
+          body: JSON.stringify({ email: account, password }),
         });
         const data = await res.json();
         if (res.ok) {
           currentUser = data;
           pendingLoginPassword = password;
           document.getElementById('login-password').value = '';
-          document.getElementById('login-totp').value = '';
           document.getElementById('auth-overlay').style.display = 'none';
           updateUI();
           if (typeof Tree !== 'undefined' && Tree.setCurrentUserId) Tree.setCurrentUserId(data.id);
@@ -450,7 +443,6 @@ const Auth = (() => {
       document.getElementById('login-error').textContent = '';
       document.getElementById('login-email').value = '';
       document.getElementById('login-password').value = '';
-      document.getElementById('login-totp').value = '';
       updateUI();
       // 登出时清理界面状态 / Clear UI state on logout
       document.getElementById('tree-container').innerHTML = '<div class="tree-placeholder" data-i18n="sidebar.empty"></div>';

@@ -81,14 +81,14 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 ### 4.1 公网访问安全基线（2026-11-30 起）
 
 - 运行方式：`run.sh` 默认 gunicorn **单 worker** + gthread 8 线程；监听地址取自 `OPS_WIKI_HOST`（代码默认 `127.0.0.1`，**当前云部署按用户要求为 `0.0.0.0:5100`**）。改动绑定地址前必须得到用户确认。
-- `.env` 必须由 `scripts/init_security_env.py` 生成，至少包含 `OPS_WIKI_SECRET_KEY`；**禁止**在源码里恢复固定 SECRET_KEY 兜底。`OPS_WIKI_TOTP_SECRET` 为可选，留空即关闭 2FA（当前部署按用户决定关闭）。
+- `.env` 必须由 `scripts/init_security_env.py` 生成，至少包含 `OPS_WIKI_SECRET_KEY`；**禁止**在源码里恢复固定 SECRET_KEY 兜底。
 - 公开注册默认关闭（`OPS_WIKI_ALLOW_REGISTRATION=0`）；新增用户/重置密码只用本机 `scripts/manage_users.py`。空库首次初始化必须提供 `OPS_WIKI_SETUP_TOKEN`。
-- 登录 = 密码 + 可选 TOTP；失败限流（IP 20/5min、邮箱 10/15min）、会话 `Secure/HttpOnly/SameSite=Lax`、12 小时过期、停用账号即时失效。若启用 TOTP，必须先在本地把 `otpauth://` 加入 Authenticator，再开启；禁止在用户无法取得密钥时远程开启。
+- 登录 = 邮箱（或 `admin` 别名）+ 密码；失败限流（IP 20/5min、邮箱 10/15min）、会话 `Secure/HttpOnly/SameSite=Lax`、12 小时过期、停用账号即时失效。
 - 所有非 GET 请求必须经过同源 `Origin`/`Referer` 校验；安全响应头（CSP `script-src 'self'`、`nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy`、`Permissions-Policy`、`X-Robots-Tag`）不得移除。
 - 上传：`MAX_CONTENT_LENGTH=64MB`、图片 ≤20MB、按魔数识别格式；图片文件名必须用 `secrets` 生成。
 - Mermaid 必须保持 `securityLevel: 'antiscript'`（或更严格）并过 DOMPurify；DOMPurify 缺失时预览必须 fail closed。
 - 数据权限：创建/移动/批量导入只能挂到自己的节点下；删除含他人子节点的父节点必须拒绝；API Key 的标题/语义检索必须按完整祖先链排除 `api_hidden` 子树。
-- 回归：修改认证/安全头/权限代码后，必须重跑 `scripts/check_i18n.py`、API Key 只读 8 项、限流/CSRF/安全头/上传/权限隔离测试；如启用 TOTP，再跑 TOTP 登录回归。
+- 回归：修改认证/安全头/权限代码后，必须重跑 `scripts/check_i18n.py`、API Key 只读 8 项、限流/CSRF/安全头/上传/权限隔离测试。
 
 ### 4.2 账号体系基线（2026-12-10 起）
 
@@ -178,7 +178,7 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 - ❌ 把数据文件、密钥、模型提交到 Git。
 - ❌ 恢复源码里的固定 SECRET_KEY，或把 `.env` 提交到 Git。
 - ❌ 未经用户确认修改监听地址：当前 `0.0.0.0:5100` 是用户明确配置（家庭直连），不得改回 loopback。
-- ❌ 移除/削弱登录限流、CSRF 同源校验、安全响应头、上传大小/魔数校验；如启用 TOTP，也不得削弱 TOTP。
+- ❌ 移除/削弱登录限流、CSRF 同源校验、安全响应头、上传大小/魔数校验。
 - ❌ 重新开启公开注册而不要求 `OPS_WIKI_SETUP_TOKEN` 并做限流。
 - ❌ 允许创建/移动/批量导入挂到他人节点下，或让 API 检索泄露 `api_hidden` 子树的子节点。
 - ❌ 移除/绕过初始密码写拦截（`_enforce_initial_password_change`），或把强制改密降级为可关闭的前端弹窗。

@@ -2,14 +2,13 @@
 
 [English](README.en.md) | 中文
 
-一个基于 Flask + SQLite 的轻量级个人 / 团队知识库：树形文档、Markdown 富文本编辑、文章级加密、分享与密码锁定、本地语义检索，以及面向机器调用方的**只读 API Key**。
+基于 **Flask 3 + SQLite（WAL）+ sqlite-vec** 的轻量级个人 / 团队知识库，单页应用、无前端构建步骤。提供树形文档、Markdown 富文本编辑（编辑面 Vditor IR / 只读面分块渲染）、文章级加密、分享与密码锁定、本地语义检索，以及面向机器调用方的**只读 API Key**。
 
-- **零外部服务**：数据库、向量索引、图片、会话都在本地，不需要 Redis / PostgreSQL / 向量数据库
-- **一键启动**：首次执行 `./run.sh start` 会自动生成配置、准备 Python 环境并启动服务
-- **配置只有一个地方**：项目根目录 `.env`（首次自动从 `.env.example` 生成）
-- **编辑与阅读双管线**：所有者用本地化 Vditor IR 富文本编辑；只读视图逐块渲染、坏块隔离
-- **安全默认**：文章 AES-256-GCM + RSA-2048 混合加密；API Key 全局只读；登录限流 / CSRF / CSP / DOMPurify / SSRF 防护
-- **中英双语**：界面、后端提示、分享邮件、API 文档均可切换中 / 英
+- **零外部服务**：数据库、向量索引、图片、会话全部本地化，不需要 Redis / PostgreSQL / 向量数据库
+- **一键启动**：首次 `./run.sh start` 自动生成 `.env`、准备 Python 环境并启动服务
+- **配置集中**：用户只需编辑根目录 `.env`（模板 `.env.example`，首次自动生成）
+- **安全默认**：AES-256-GCM + RSA-2048 混合加密；API Key 全局只读；登录限流 / CSRF / CSP / DOMPurify / SSRF 防护
+- **中英双语**：界面、后端提示、分享邮件、内置 API 文档均支持中 / 英切换
 
 ---
 
@@ -18,10 +17,10 @@
 ### 环境要求
 
 - Linux / macOS（Windows 建议 WSL2）
-- Python 3.10–3.12（推荐 3.12；conda 或 `python3 -m venv` 均可）
-- 可选：conda（有则自动创建 `wiki` 环境；没有则自动创建项目内 `.venv`）
+- Python 3.10–3.12（推荐 3.12；`run.sh` 自动优先 3.12 / 3.11 / 3.10）
+- 可选：conda（有则自动创建 `wiki` 环境，否则自动创建项目内 `.venv`）
 - 可选：LibreOffice（仅旧版 `.doc` 导入需要）
-- 可选：语义检索模型（约 1.2GB，未安装时其余功能照常使用）
+- 可选：本地 embedding 模型（约 1.2GB；未安装时非语义功能全部可用）
 
 ### 一键启动
 
@@ -33,20 +32,20 @@ cd ops-wiki
 
 首次执行会自动完成：
 
-1. 从 `.env.example` 生成 `.env`，并写入随机 `OPS_WIKI_SECRET_KEY`（权限 600，已忽略 Git）
-2. 检测可用的 conda `wiki` 环境或项目内 `.venv`；不存在则自动创建并安装依赖（CPU 版 PyTorch，首次可能需要几分钟）
-3. 启动 gunicorn（单 worker + 8 线程），监听 `.env` 中的 `OPS_WIKI_HOST:OPS_WIKI_PORT`（默认 `127.0.0.1:5100`）
-4. 自动建表、创建引导管理员、预置只读 API Key
+1. 从 `.env.example` 生成 `.env`，生成随机 `OPS_WIKI_SECRET_KEY`（权限 600，已被 `.gitignore` 忽略）
+2. 探测可用的 conda `wiki` 环境或 `.venv`；缺失时创建环境并安装 `requirements.txt`（macOS arm64 使用 `requirements-mac-arm.txt`，CPU 版 PyTorch）
+3. 以 gunicorn 单 worker + gthread 8 线程启动，监听 `.env` 的 `OPS_WIKI_HOST:OPS_WIKI_PORT`（默认 `127.0.0.1:5100`）
+4. 应用启动时自动建表、迁移旧库、创建引导管理员、为所有用户补齐默认只读 API Key
 
-打开 <http://127.0.0.1:5100>，首次登录账号为：
+打开 <http://127.0.0.1:5100>，首次登录：
 
 | 账号 | 密码 |
 |---|---|
 | `admin` | `123456` |
 
-首次登录会被**强制修改密码**（≥12 位，且不能等于初始密码 / 当前密码 / 账号）。在「用户管理」中给自己绑定邮箱后，`admin` 别名会自动失效，改用邮箱登录。
+首次登录会**强制修改密码**（默认 ≥12 位，且不能等于初始密码 / 当前密码 / 账号）。在「用户管理」绑定邮箱后，`admin` 别名自动失效，改用邮箱登录。
 
-> 管理脚本统一用项目解释器执行，例如 `./run.sh python scripts/manage_users.py list`，不必手动激活 conda / venv。
+> 所有脚本用项目解释器执行：`./run.sh python scripts/<脚本>.py`，无需手动激活 conda / venv。
 
 ### 启用语义检索（推荐）
 
@@ -54,89 +53,66 @@ cd ops-wiki
 ./run.sh model
 ```
 
-脚本会把 `.env` 中 `OPS_WIKI_EMBED_REPO` 指定的模型（默认 `Qwen/Qwen3-Embedding-0.6B`，1024 维）下载到 `<DATA_DIR>/models/embedding`。模型就绪后语义检索自动生效（首次查询懒加载；也可以 `./run.sh restart`）。
-
-网络访问 Hugging Face 受限时可指定镜像：
+脚本读取 `.env` 的 `OPS_WIKI_EMBED_REPO`（默认 `Qwen/Qwen3-Embedding-0.6B`，1024 维），下载到 `<OPS_WIKI_DATA_DIR>/models/embedding`（或 `OPS_WIKI_EMBED_MODEL` 指定的目录）。模型就绪后首次查询懒加载；也可 `./run.sh restart` 触发后台预加载。
 
 ```bash
-./run.sh model --mirror https://hf-mirror.com
-# 或：
-HF_ENDPOINT=https://hf-mirror.com ./run.sh model
-# 换用其他 1024 维模型：
-./run.sh model --repo BAAI/bge-large-zh-v1.5
+./run.sh model --mirror https://hf-mirror.com      # 使用 Hugging Face 镜像
+./run.sh model --repo BAAI/bge-large-zh-v1.5       # 换用其它 1024 维模型
 ```
 
-未安装模型时应用可以正常启动和编辑：语义检索接口返回 503，保存后的向量重建会安静跳过，不会影响其它功能。
+- 未安装模型时应用照常运行：语义检索返回 `503`，保存后的向量重建任务安静跳过（`status=skipped`），不影响编辑和检索之外的任何功能。
+- 脚本会校验模型 `config.json` 的 `hidden_size == 1024`，避免与固定向量表维度冲突。
 
-### 日常运维命令
+### 日常命令
 
 | 命令 | 作用 |
 |---|---|
-| `./run.sh start` | 启动（首次自动初始化 `.env` 与运行环境） |
+| `./run.sh start` | 启动（首次自动初始化 `.env` 与依赖环境） |
 | `./run.sh stop` | 停止服务 |
 | `./run.sh restart` | 重启 |
-| `./run.sh status` | 查看进程、端口、配置、数据目录与日志路径 |
-| `./run.sh setup` | 只做初始化（`.env` + 依赖环境），不启动 |
+| `./run.sh status` | 查看进程、监听地址、配置文件与日志路径 |
+| `./run.sh setup` | 只初始化 `.env` + Python 环境，不启动 |
 | `./run.sh model [参数]` | 下载 / 检查 embedding 模型 |
-| `./run.sh python <脚本> [参数]` | 使用项目解释器执行脚本 |
+| `./run.sh python <脚本> [参数]` | 用项目解释器执行脚本 |
 
-日志与 PID 默认在 `./.run/logs/`（可在 `.env` 用 `LOG_DIR` 覆盖）。
+日志 / PID 默认写入 `./.run/logs/`（可在 `.env` 用 `LOG_DIR` 覆盖）。
 
 ---
 
 ## 配置：只改根目录 `.env`
 
-所有可调项都在项目根目录的 `.env` 中；代码里不再有需要修改的个人路径。首次 `./run.sh start` 或 `./run.sh setup` 会自动从 `.env.example` 复制并生成密钥，也可手动：
+配置读取链路：`run.sh` 加载 `.env` 参与默认值解析；`core/config.py::_load_env_file()` 用 `os.environ.setdefault` 读取同一文件（不依赖 `python-dotenv`，可用 `OPS_WIKI_ENV_FILE` 指向测试文件）。用户不需要修改任何源码路径。
 
-```bash
-cp .env.example .env
-```
+### 常用项
 
-### 常用配置（通常只需要改这几项）
-
-| 变量 | 默认值 | 说明 |
+| 变量 | 默认 | 说明 |
 |---|---|---|
-| `OPS_WIKI_SECRET_KEY` | 自动生成 | 会话签名密钥；**必须保密**，留空时首次启动自动生成并写回 |
-| `OPS_WIKI_HOST` | `127.0.0.1` | 监听地址；局域网 / 公网访问可改 `0.0.0.0`（务必配合 HTTPS 与强口令） |
-| `OPS_WIKI_PORT` | `5100` | 服务端口 |
-| `OPS_WIKI_DATA_DIR` | `./data` | 数据根目录：`db/wiki.sqlite`、`imgs/`、`models/embedding/` 都在这里；相对路径按项目根解析 |
-| `OPS_WIKI_EMBED_MODEL` | 空 | 模型目录；留空即 `<DATA_DIR>/models/embedding` |
-| `OPS_WIKI_EMBED_REPO` | `Qwen/Qwen3-Embedding-0.6B` | `./run.sh model` 下载的仓库；必须是 1024 维模型 |
-| `OPS_WIKI_EMBED_DEVICE` | `cpu` | `cpu` 或 `gpu`（CUDA 不可用时自动回退 CPU） |
+| `OPS_WIKI_SECRET_KEY` | 自动生成 | 会话签名密钥；留空时 `init_security_env.py` 自动生成并写回；**不可泄露 / 不进 Git** |
+| `OPS_WIKI_HOST` | `127.0.0.1` | 监听地址；局域网 / 公网访问改为 `0.0.0.0`（需 HTTPS + 强口令） |
+| `OPS_WIKI_PORT` | `5100` | 监听端口 |
+| `OPS_WIKI_DATA_DIR` | `./data` | 运行时数据根目录，相对路径按项目根解析 |
+| `OPS_WIKI_EMBED_MODEL` | 空 | 模型目录；空 = `<DATA_DIR>/models/embedding` |
+| `OPS_WIKI_EMBED_REPO` | `Qwen/Qwen3-Embedding-0.6B` | `./run.sh model` 下载的仓库（1024 维） |
+| `OPS_WIKI_EMBED_DEVICE` | `cpu` | `cpu` / `gpu`（CUDA 不可用时自动回退 CPU） |
+| `OPS_WIKI_EMBED_DTYPE` | `fp32` | `fp32` / `bf16` / `fp16` |
+| `OPS_WIKI_EMBED_WARMUP` | `true` | 启动时后台预加载模型；`false` 则首次使用时加载 |
 
-### 可选配置
+### 可选 / 安全项
 
-| 变量 | 默认值 | 说明 |
+| 变量 | 默认 | 说明 |
 |---|---|---|
-| `OPS_WIKI_COOKIE_SECURE` | `0`（示例文件） | 通过 HTTPS 访问时设为 `1`；本机 HTTP 保持 `0`，否则浏览器不回传会话 Cookie |
-| `OPS_WIKI_TOTP_SECRET` | 空 | 空 = 关闭两步验证；填入 base32 密钥即开启（见下方 TOTP 说明） |
-| `OPS_WIKI_ALLOW_REGISTRATION` | `0` | 公开注册；默认关闭，新增用户请用管理员面板或 CLI |
-| `OPS_WIKI_TRUST_PROXY` | `1` | 部署在反向代理后时信任 `X-Forwarded-*`；直连可设 `0` |
-| `OPS_WIKI_HSTS` | `0` | HTTPS 下设为 `1` 可开启 `Strict-Transport-Security` 响应头 |
-| `OPS_WIKI_MAIL_SERVER` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_SENDER` | 空 | 分享邮件通知；未配置时降级为写日志 |
-| `LOG_DIR` | `./.run/logs` | 日志 / PID 目录 |
-| `PYTHON_BIN` / `CONDA_ENV` / `CONDA_BASE` | 自动探测 | 手动指定解释器或 conda 环境（`CONDA_ENV` 默认 `wiki`） |
-
-### 数据目录
-
-默认 `<项目>/data/`（已加入 `.gitignore`）：
-
-```text
-data/
-├── db/wiki.sqlite        # 业务表 + 向量表（WAL）
-├── imgs/                 # 上传 / 导入 / 外链本地化的图片
-└── models/embedding/     # 语义检索模型（./run.sh model 下载）
-```
-
-备份时同时备份 `data/` 与 `.env`。数据库内含 RSA 私钥与密文内容，需按敏感数据保护。
-
-### 开启 TOTP 两步验证（可选）
-
-```bash
-./run.sh python scripts/init_security_env.py --enable-totp --account your@email
-```
-
-命令会生成 `OPS_WIKI_TOTP_SECRET` 并写出 `.run/logs/totp-setup.txt`（含 `otpauth://` URI）。先用 Authenticator 导入，再重启服务。**不要在拿不到密钥时远程开启**。关闭时清空 `.env` 中的 `OPS_WIKI_TOTP_SECRET` 并重启。
+| `OPS_WIKI_COOKIE_SECURE` | 示例文件 `0`，代码默认 `1` | HTTPS 访问设为 `1`；本机 HTTP 用 `0`，否则浏览器不回传 Cookie |
+| `OPS_WIKI_ALLOW_REGISTRATION` | `0` | 公开注册，默认关闭 |
+| `OPS_WIKI_SETUP_TOKEN` | 空 | 仅公开注册开启且空库首个用户注册时要求的初始化令牌 |
+| `OPS_WIKI_TRUST_PROXY` | `1` | 反向代理后信任 `X-Forwarded-*`（`ProxyFix`） |
+| `OPS_WIKI_ALLOWED_ORIGINS` | 空 | 额外允许的同源校验 Origin，逗号分隔 |
+| `OPS_WIKI_HSTS` | `0` | HTTPS 下设为 `1` 返回 `Strict-Transport-Security` |
+| `OPS_WIKI_MAX_UPLOAD_MB` | `64` | 请求体上限（MB） |
+| `OPS_WIKI_SESSION_HOURS` | `12` | 会话有效期（小时） |
+| `OPS_WIKI_MIN_PASSWORD_LENGTH` | `12` | 新密码最小长度 |
+| `OPS_WIKI_MAIL_SERVER` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_SENDER` | 空 / 587 | 分享邮件 SMTP；未配置时降级写日志 |
+| `LOG_DIR` | `./.run/logs` | 日志与 PID 目录 |
+| `PYTHON_BIN` / `CONDA_ENV` / `CONDA_BASE` | 自动探测 | 指定解释器或 conda 环境（`CONDA_ENV` 默认 `wiki`） |
 
 ---
 
@@ -144,56 +120,54 @@ data/
 
 ### 账号与用户管理
 
-- **自动引导**：空库首次启动自动创建管理员 `admin / 123456`（未绑定邮箱），首次打开页面会提示；管理员首次登录后提示消失。
-- **强制改密**：初始密码账号（引导管理员、管理员新建用户、被重置密码的用户）登录后必须先改密；后端对其它非 GET 请求直接 403，不能靠脚本绕过。
-- **管理员面板**：查看用户（角色 / 状态 / 最后登录 / 是否仍用初始密码 / 是否有 API Key）、新建用户、编辑昵称与邮箱、指派 / 收回管理员、重置密码、审批、停用。
-- **邮箱规则**：邮箱即登录名，大小写不敏感且唯一；绑定后不能解绑，只能由管理员换绑；管理员绑定邮箱后 `admin` 别名失效。
-- **角色规则**：不能取消自己的管理员、不能取消未绑定邮箱管理员的角色（否则锁死账号）、不能重置自己密码、不能停用自己。
-- **每用户默认 API Key**：建号即预置一条只读 Key（含管理员）；存量用户启动时自动补齐。
+- 空库首次启动自动创建引导管理员 `admin / 123456`（`email=''` 哨兵，强制改密），页面首次打开提示账密，管理员首次登录后提示消失。
+- 初始密码账号（引导管理员、管理员新建、被重置密码）的**后端写拦截**：除改密 / 登出 / 重新登录外所有非 GET 请求返回 403。
+- 管理员面板：用户列表（角色 / 状态 / 最后登录 / 是否仍用初始密码 / 是否有 API Key）、新建、编辑昵称与邮箱、指派 / 收回管理员、重置密码、审批、停用。
+- 邮箱即登录名，大小写不敏感且唯一；绑定后不可解绑，仅管理员可换绑；管理员绑定邮箱后 `admin` 别名失效。
+- 角色保护：不能取消自己的管理员；未绑定邮箱的管理员不能取消；不能重置自己密码；不能停用自己。
+- 建号统一走 `services/users.py::provision_user()`：密码哈希、RSA 密钥对、初始密码标记、默认只读 API Key 一次完成；启动时为存量用户补齐默认 Key。
 
-### 文档与编辑器
+### 文档、编辑器与权限
 
-- 树形目录（`document` 目录 / `article` 文章）无限层级；支持拖拽移动、多选批量移动、右键重命名、批量授权 / 转让、同级标题唯一。
-- **所有者编辑面**：本地化 Vditor IR（即时渲染），输入 `# `、`- `、`- [ ]`、`> `、```` ```mermaid ````、`$$...$$` 等即时成型；回车即新段落 / 新列表项；表格单元格内直接编辑；工具栏提供撤销/重做、标题、加粗/斜体/删除线、列表、任务、引用、代码、表格、链接、图片上传。
-- **只读面**：非所有者看到逐块渲染（`marked → KaTeX → DOMPurify → Mermaid`），某一块出错只影响该块；关键词高亮搜索只在只读视图可用。
-- **保存**：`Ctrl/⌘+S` 立即保存；停止输入 1 分钟后自动保存；标题栏可直接改标题并同步左侧树。
-- **密码锁定**（仅文章）：工具栏设置密码后，任何人（含所有者）每次打开都需输入密码；密码只哈希存储；锁定文章不进入语义索引；解锁仅对本次查看生效。
-- **文档保护**：右键菜单「文档保护」（仅所有者），开启后该节点及整棵子树对 API 不可见、不可读、不参与检索；Web 端不受影响。
-- **分享与转让**：分享给其他活跃用户（需对方已有 RSA 公钥）；批量授权支持递归；转让所有权会对加密文章用新所有者公钥重新加密；分享成功发送邮件通知（未配置 SMTP 则写日志）。
-- **图片**：粘贴 / 拖拽 / 工具栏上传自动走 `/api/images/upload`，按魔数校验、单张 ≤20MB、随机文件名。
+- 树形目录：`document` 目录 + `article` 文章，无限层级；支持长按拖拽、多选批量移动、右键菜单、重命名、自动滚动、手风琴展开。
+- **所有者编辑面（Vditor IR）**：本地化 Vditor 3.10.8，懒加载；输入即渲染（标题、列表、任务、引用、代码块、表格、`$...$` / `$$...$$`、```` ```mermaid ````）；回车即新段落 / 列表项；表格单元格原地编辑；工具栏支持撤销/重做、标题、加粗/斜体/删除线、列表、任务、引用、代码、表格、链接、图片上传。
+- **只读面（分块渲染）**：非所有者逐块渲染 `marked → KaTeX → DOMPurify → Mermaid`，单块出错只影响该块并显示原始 Markdown；关键词高亮只在只读视图可用。
+- **保存**：`Ctrl/⌘+S` 立即保存；停止输入 1 分钟自动保存；标题栏直接改标题并同步侧栏；保存先提交当前编辑块。
+- **密码锁定**（仅文章）：每次打开都需要密码，密码只存哈希；本次解锁不跨请求保留；锁定文章不进入语义索引，API 不可读。
+- **文档保护**（`node.api_hidden`）：右键菜单仅所有者可见；开启后节点与整棵子树对 API 隐藏 / 403 / 检索排除，Web 端不受影响。
+- **分享 / 批量授权 / 转让**：分享需对方已有 RSA 公钥（建号即生成）；批量授权支持递归子节点；转让对密文用新所有者公钥重加密；分享可发邮件通知（SMTP 未配置降级日志）。
+- **图片**：粘贴 / 拖拽 / 工具栏统一走 `/api/images/upload`；魔数识别、单张 ≤20MB、`secrets` 随机命名；`/images/<file>` 需登录，SVG 直访附带 CSP sandbox。
 
 ### 文件导入与外链图片
 
-- 支持 `.md` / `.txt` 及常见源码、`.docx` / `.doc`（Word）、`.xlsx` / `.xlsm`（Excel）导入。
-- Word：标题样式转 Markdown 标题，图片保留原始位置，内嵌与「链接到文件」图片都会落盘，超链接转 Markdown 链接；旧版 `.doc` 依赖 LibreOffice headless 转 `.docx`。
-- Excel：每个 Sheet 转成 Markdown 表格。
-- Markdown / Word 中的外链图片会在导入时下载到本地并改写；单张上限 20MB、单篇 120 秒预算、并发 6、拒绝内网 / 回环地址（SSRF 防护）；失败保留原外链。
-- 顶栏账号菜单「修复图片」可对当前用户全部未锁定文章执行后台批量本地化（幂等，可重复运行）。
+- 支持 `.md` / `.markdown` / `.txt` / 常见源码文件 / `.docx` / `.doc` / `.xlsx` / `.xlsm`。
+- Word：标题样式转 Markdown 标题，内嵌与链接图片落盘并保留原始位置，超链接转 Markdown；`.doc` 经 LibreOffice headless 转 `.docx`（未安装时返回明确错误，`.docx` 不受影响）。
+- Excel：多 Sheet 分别转 Markdown 表格。
+- Markdown / Word 外链图片在导入时下载本地化：单张 ≤20MB、单篇 120 秒预算、并发 6、仅 http/https、拒绝内网 / 回环 / 链路本地地址（SSRF 防护）、失败保留原外链。
+- 账号菜单「修复图片」：后台任务扫描当前用户拥有且未锁定的文章，解密 → 下载改写 → 重新加密并按需重建向量；前端轮询进度，可重复执行。
 
 ### 语义检索
 
-- 侧栏切换「语义」模式，用自然语言搜索；按余弦相似度返回文章标题、命中片段与相似度。
-- 索引基于 `sqlite-vec` + 本地 1024 维 embedding 模型，与业务数据同库；文章按「标题 + 正文」切块、带重叠。
-- 保存 / 新建 / 改名 / 导入后自动进入后台异步重建队列（同一篇合并任务，完成后前端 toast）；删除同步清理。
-- 结果按节点权限过滤并排除被锁定文章；API Key 调用时额外排除「文档保护」子树。
-- 首次部署后新建的文章自动索引；更换模型或重建全库：
+- 侧栏「语义」模式：自然语言查询，按余弦相似度返回节点标题、命中片段、距离与相似度分数，按权限过滤并排除锁定文章；API Key 调用额外排除文档保护子树。
+- 索引：`sqlite-vec` 与业务数据同库；标题前缀 + 空行段落分块（目标 450 token、15% 重叠、上限 512）；1024 维归一化向量。
+- 增量：内容指纹（标题 + 明文 SHA-256）；保存 / 新建 / 改名 / 导入后后台线程异步重建（同节点合并任务），前端轮询 `GET /api/nodes/index-events` 显示 toast；删除节点同步清索引。
+- 批量 / 重建脚本：
 
 ```bash
-./run.sh python scripts/build_vectors.py              # 增量（按内容指纹）
+./run.sh python scripts/build_vectors.py              # 增量
 ./run.sh python scripts/build_vectors.py --rebuild    # 清空全量重建
 ./run.sh python scripts/build_vectors.py --node-id 10 --force
-./run.sh python scripts/build_vectors.py --prune      # 清理已删除节点的残留
+./run.sh python scripts/build_vectors.py --prune      # 清理已删除节点残留
 ```
 
 ### 只读 API Key 与机器对接
 
-每个账号建号时自动预置一条 `default` Key，明文只在「轮换」时显示一次，库中只存 sha256 哈希与前缀。
-
-- 请求头：`X-API-Key: owk_...`，或 `Authorization: Bearer owk_...`
-- **全局只读**：携带 Key 的 `POST / PUT / DELETE / PATCH` 一律 `403`，写入只能在 Web 界面完成
-- 权限等价于所属用户的只读身份（所有者 + 被授权节点）
-- 不可读范围：开启「文档保护」的节点及其整棵子树（列表隐藏、详情 403、标题 / 语义检索排除）；锁定文章（详情 403、检索排除）
-- Web 端「账号」弹窗可查看 Key 前缀、重新生成并一次性复制（限流 5 次/小时）；任何接口都不会返回他人的 Key
+- 每个账号建号即预置 `default` Key（含管理员）；库中只存 sha256 哈希与前缀，明文仅在创建（`manage_api_key.py create`）或 Web 端轮换时显示一次。
+- 请求头：`X-API-Key: owk_...` 或 `Authorization: Bearer owk_...`。
+- **全局只读**：携带 Key 的 `POST / PUT / DELETE / PATCH` 一律 403；只读守卫位于 `core/app.py::before_request`，不依赖路由。
+- 权限等价于所属用户：所有者 + 被授权节点；**不可读**：文档保护子树（列表隐藏、详情 403、标题/语义检索排除）、锁定文章（详情 403、检索排除）。
+- Web 端「账号」弹窗查看前缀、重新生成并一次性复制（限流 5 次/小时）；任何接口不返回他人 Key。
+- 内置「API 使用说明」（账号菜单 → API 使用说明）：6 个 Tab（快速开始 / 文档树 / 节点详情 / 标题搜索 / 语义检索 / 辅助接口），含参数、字段、状态码与 curl / Python / Java 示例；唯一数据源 `web/static/api-docs.json`。
 
 ```bash
 KEY="owk_xxx"
@@ -203,124 +177,261 @@ curl -H "X-API-Key: $KEY" "http://127.0.0.1:5100/api/nodes/search?q=部署"
 curl -H "X-API-Key: $KEY" "http://127.0.0.1:5100/api/nodes/semantic-search?q=部署&limit=5"
 ```
 
-内置「API 使用说明」（账号菜单 → API 使用说明）按接口分 Tab 展示参数、字段、状态码，以及 curl / Python / Java 样例；唯一数据源是 `web/static/api-docs.json`（中英双语）。
-
-主要接口分组（细节以内置文档为准）：
-
-| 分组 | 路径前缀 | 说明 |
-|---|---|---|
-| 认证 | `/api/auth` | 登录 / 登出 / 改密 / 个人资料 / 自己的 API Key；公开注册默认关闭 |
-| 文档 | `/api` | 节点 CRUD、树 / 扁平列表、移动 / 批量移动、重命名、分享、授权、转让、导入、图片、检索、索引事件 |
-| 管理 | `/api/admin` | 用户列表 / 新建 / 编辑 / 重置密码 / 审批 / 停用（仅管理员） |
-| 页面与静态 | `/`、`/images/<file>`、`/static/...` | 单页应用入口、需登录的图片、静态资源 |
-
 ### 国际化
 
-- 默认英文，登录页与顶栏都有「中 | EN」切换，选择保存在浏览器（localStorage + cookie），前后端同步生效。
-- 后端以中文原文为 msgid，在 JSON 出口统一翻译；新增中文提示需同步 `services/i18n.py` 的 `EN` / `PATTERNS`。
-- 提交前可检查一致性：
+- 默认英文；登录页与顶栏有「中 | EN」胶囊，选择存 `localStorage` + cookie `ops-wiki-lang`。
+- 前端静态文案用 `data-i18n*` / `I18n.t()`；后端以中文原文为 msgid，在自定义 JSON Provider 出口按语言翻译 `error` / `message`，分享邮件走 `t()` 模板。
+- 校验收口：`./run.sh python scripts/check_i18n.py`（检查 JS 残留中文、HTML key、en/zh 对齐、后端文案覆盖、模板字符串误用）。
 
-```bash
-./run.sh python scripts/check_i18n.py
-```
-
-### 用户 / 密钥管理 CLI
+### CLI 脚本
 
 ```bash
 ./run.sh python scripts/manage_users.py list
 ./run.sh python scripts/manage_users.py create --email user@example.com --nickname Name [--admin]
-./run.sh python scripts/manage_users.py passwd --email user@example.com
-# 引导管理员未绑邮箱时：--email admin
+./run.sh python scripts/manage_users.py passwd --email user@example.com   # 未绑邮箱管理员用 --email admin
 
 ./run.sh python scripts/manage_api_key.py create --user user@example.com --name ai-coach [--days 365]
 ./run.sh python scripts/manage_api_key.py list [--user user@example.com]
 ./run.sh python scripts/manage_api_key.py revoke <key_id>
+
+./run.sh python scripts/check_i18n.py
+./run.sh python scripts/build_vectors.py --rebuild
+./run.sh python scripts/download_model.py
+./run.sh python scripts/init_security_env.py --force          # 轮换 SECRET_KEY
 ```
 
-> API Key 明文只在创建时打印一次；忘记只能吊销或重新生成。
+---
+
+## 最新代码结构
+
+### 目录总览
+
+```text
+ops-wiki/
+├── run.sh                          # 一键初始化 / 启动 / 停止 / 状态 / 模型 / 项目解释器
+├── wsgi.py                         # WSGI 入口（gunicorn wsgi:app）
+├── .env.example                    # 唯一用户配置模板（首次自动复制为 .env）
+├── requirements.txt                # Linux / Windows 依赖（含 CPU PyTorch，--extra-index-url）
+├── requirements-mac-arm.txt        # macOS Apple Silicon 依赖
+├── README.md / README.en.md
+├── AGENTS.md / LICENSE
+├── scripts/
+│   ├── init_security_env.py        # 生成 / 补齐 .env（SECRET_KEY）；仅标准库
+│   ├── download_model.py           # 下载 embedding 模型到配置目录并校验 1024 维
+│   ├── build_vectors.py            # 全量 / 增量 / 单节点重建向量索引
+│   ├── manage_users.py             # 用户列表 / 创建 / 重置密码 CLI
+│   ├── manage_api_key.py           # API Key 创建 / 列表 / 吊销 CLI
+│   └── check_i18n.py               # 中英翻译一致性检查
+├── src/ops_wiki/
+│   ├── __init__.py
+│   ├── core/
+│   │   ├── app.py                  # create_app：CSP、路由、鉴权/守卫、扩展、建表迁移与引导
+│   │   ├── config.py               # .env 读取、路径解析、全部 Config 默认值
+│   │   └── extensions.py           # SQLAlchemy(db)、Flask-Login(login_manager) 实例
+│   ├── models/
+│   │   ├── __init__.py             # 导出 User / Node / NodePermission / ApiKey
+│   │   └── models.py               # 四张业务表的 SQLAlchemy 模型
+│   ├── routes/
+│   │   ├── auth.py                 # /api/auth：登录、注册、改密、资料、API Key 自助
+│   │   ├── admin.py                # /api/admin：用户管理
+│   │   └── views.py                # /api：节点、检索、导入、分享、转让、图片、外链任务
+│   └── services/
+│       ├── api_key.py              # Key 生成 / 提取 / 校验、默认 Key 预置与轮换
+│       ├── crypto.py               # RSA-2048 密钥对 + AES-256-GCM / RSA-OAEP 混合加密
+│       ├── users.py                # 统一建号 provision_user、DEFAULT_PASSWORD、邮箱校验
+│       ├── security.py             # 滑动窗口限流、客户端 IP、同源校验、密码强度
+│       ├── decorators.py           # @admin_required
+│       ├── email_utils.py          # SMTP 通知（未配置降级日志）
+│       ├── i18n.py                 # 中文 msgid → 英文映射、参数模板、JSON Provider
+│       ├── embedding.py            # 本地 Transformer embedding：懒加载单例、BGE/Qwen 池化与指令
+│       ├── chunker.py              # 标题前缀 + 段落重叠分块
+│       ├── vector_store.py         # sqlite-vec 建表、序列化、KNN 检索（Web / API 两套 SQL）
+│       ├── indexer.py              # 单篇文章索引：解密 → 分块 → 编码 → 写库
+│       ├── index_queue.py          # 保存后的异步重建：后台线程、去重队列、轮询事件
+│       ├── remote_images.py        # 外链图片下载 / SSRF 防护 / Markdown 改写
+│       └── image_jobs.py           # 全库外链图片本地化后台任务与状态
+└── web/
+    ├── templates/index.html        # 单页应用壳：登录、树、编辑区、各类弹窗、脚本加载
+    └── static/
+        ├── api-docs.json           # 内置只读 API 文档唯一数据源（中英双语，6 个 group）
+        ├── css/style.css           # Ink & Paper 设计令牌与全部样式
+        ├── js/
+        │   ├── i18n.js             # 中英字典、apply()、语言切换与订阅通知
+        │   ├── auth.js             # 登录/注册、引导提示、强制改密、资料、API Key、账号下拉
+        │   ├── editor.js           # 块模型、Vditor IR 编辑面、只读渲染、锁定、保存/自动保存
+        │   ├── tree.js             # 树渲染、手风琴、右键菜单、拖拽/批量移动、搜索、导入辅助
+        │   ├── semantic.js         # 语义模式切换、DOMP 安全渲染、索引事件轮询 toast
+        │   ├── images.js           # 「修复图片」后台任务触发与进度恢复
+        │   ├── api_docs.js         # API 文档 Tab 渲染与示例生成（不写死文案）
+        │   ├── app.js              # App 主控（Ctrl+S、弹窗）+ AdminPanel 用户管理
+        │   └── marked.min.js       # 本地化 Markdown 解析器（vendor）
+        └── vendor/                 # 本地化依赖，离线可用、不走 CDN
+            ├── vditor/dist/        # Vditor 3.10.8（裁剪未用懒模块；CSP 哈希白名单 3 个文件）
+            ├── mermaid.min.js      # Mermaid 图表
+            ├── katex.min.js / katex.min.css
+            ├── purify.min.js       # DOMPurify
+            └── fonts/              # KaTeX 字体
+```
+
+### 启动链路（`run.sh` → `core/app.py`）
+
+1. `run.sh` 加载 `.env` → 调 `scripts/init_security_env.py` 补齐/生成密钥 → 解析解释器（`PYTHON_BIN` > conda `wiki` > `.venv`）并安装依赖（缺失时）。
+2. 以 `gunicorn -w 1 -k gthread --threads 8 wsgi:app` 启动（单 worker 共享常驻 embedding 与内存事件）；`wait_for_app` 轮询 `/api/health`。
+3. `wsgi.py` 配置日志后调用 `create_app()`：
+   - 加载 `Config`，按需套 `ProxyFix`（`OPS_WIKI_TRUST_PROXY`）
+   - 注册 `/api/health`、`/robots.txt`、413 处理、`I18nJSONProvider`、受登录保护的 `/images/<filename>`（SVG 加 sandbox CSP）
+   - 初始化 `db` / `login_manager`，挂 `user_loader` 与 API Key 的 `request_loader`
+   - 注册三个蓝图：`auth_bp(/api/auth)`、`views_bp(/api)`、`admin_bp(/api/admin)`
+   - 应用上下文：`db.create_all()` → `_migrate_schema()` → `_bootstrap_admin()` → `_init_vector_schema()`（全部幂等）
+   - `EMBED_WARMUP=true` 时后台线程预加载模型；模型未就绪则记录日志并跳过
+4. 每个 SQLite 连接注册事件：`PRAGMA foreign_keys=ON` 并加载 `sqlite-vec` 扩展。
+
+### 请求安全链路（`before_request` / `after_request`）
+
+按顺序执行的全局守卫：
+
+1. `_enforce_api_key_read_only`：强制解析身份；若 `g.auth_via_api_key` 为真且方法非 GET/HEAD/OPTIONS → 403。
+2. `_enforce_initial_password_change`：`must_change_password` 会话仅放行 `auth.change_password` / `auth.logout` / `auth.login`，其余写请求 403。
+3. `_enforce_same_origin`：非安全方法校验 `Origin` / `Referer` 同源（允许 `OPS_WIKI_ALLOWED_ORIGINS`；无头的非浏览器客户端放行，由登录 / Key 鉴权）。
+4. `_add_security_headers`：CSP（`script-src 'self'` + Vditor 3 个哈希）、`nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy`、`Permissions-Policy`、`X-Robots-Tag`；可选 HSTS；`/`、`/api/*`、`/images/*` 禁缓存。
+
+### 数据库结构
+
+业务表（`models/models.py`）：
+
+| 表 | 主要字段 | 说明 |
+|---|---|---|
+| `user` | `id`, `email`(unique), `password_hash`, `nickname`, `is_active`, `is_admin`, `must_change_password`, `last_login_at`, `rsa_public_key`, `rsa_private_key`, `created_at` | 引导管理员是唯一允许 `email=''` 的账号 |
+| `node` | `id`, `parent_id`(FK self), `title`, `content`, `type`(`document`/`article`), `owner_id`, `encrypted_key`, `is_locked`, `lock_password_hash`, `api_hidden`, `sort_order`, `created_at`, `updated_at` | 同级 `(parent_id,title)` 唯一；article 内容为混合加密密文 |
+| `node_permission` | `id`, `node_id`, `grantor_id`, `grantee_id`, `is_active`, `created_at` | 授权 / 回收记录，`(node_id,grantee_id)` 唯一 |
+| `api_key` | `id`, `user_id`, `name`, `key_hash`(sha256), `key_prefix`, `is_active`, `created_at`, `last_used_at`, `expires_at` | 只存哈希与前缀；`last_used_at` 最多每 60 秒刷新一次 |
+
+向量表（`services/vector_store.py`，与业务表同库）：
+
+| 表 | 说明 |
+|---|---|
+| `node_chunk` | 分块元数据（`node_id`, `chunk_index`, `title`, `text`, `token_count`） |
+| `vec_node_chunk` | `vec0` 虚拟表，1024 维 float 向量，`rowid = node_chunk.id` |
+| `vec_index_state` | 每节点内容指纹 `source_hash`、块数、模型标识 |
+| `vec_meta` | 索引元信息：模型、维度、构建时间 |
+
+旧库迁移由 `app.py::_migrate_schema()` 逐列补齐（`node.is_locked` / `lock_password_hash` / `api_hidden`、`user.must_change_password` / `last_login_at`）。
+
+### 后端路由总览
+
+认证 `/api/auth`（`routes/auth.py`）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/config` | 登录页配置（注册开关；仅首次引导管理员状态下返回 bootstrap 提示） |
+| POST | `/register` | 公开注册（默认 403；空库需 setup token） |
+| POST | `/login` | 邮箱或 `admin` 别名 + 密码 |
+| POST | `/logout` | 清会话与 Cookie |
+| GET | `/me` | 当前用户信息 |
+| POST | `/change-password` | 校验旧密码、密码策略与限流，清除 `must_change_password` |
+| PUT | `/profile` | 修改自己的昵称 |
+| GET | `/api-key` | 查看自己的默认 Key 元信息（不返回明文） |
+| POST | `/api-key/regenerate` | 轮换默认 Key，明文仅本次返回（5 次/小时） |
+
+文档 `/api`（`routes/views.py`）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/nodes` | 创建节点（仅自己的父节点下） |
+| GET | `/nodes` | 树或 `?flat=true` 扁平列表（补全授权祖先链；API 过滤保护子树） |
+| GET / PUT / DELETE | `/nodes/<id>` | 详情（锁定文章不返明文）/ 更新（内容加密、锁定、文档保护）/ 删除（含他人子节点拒绝，直接子节点上移） |
+| POST | `/nodes/<id>/unlock` | 校验锁定密码，仅本次响应返回明文（限流 10/10min） |
+| PUT | `/nodes/<id>/move` | 单节点移动（防循环、仅自己父节点） |
+| POST | `/nodes/batch-move` | 多选批量移动（去重祖先、预检同名、防循环） |
+| PUT | `/nodes/<id>/rename` | 重命名并触发异步重建 |
+| GET | `/nodes/search` | 标题搜索（API 排除保护子树与锁定文章） |
+| GET | `/nodes/semantic-search` | 语义检索（限流 30/min；结果按权限过滤） |
+| GET | `/nodes/index-events` | 前端轮询向量重建事件（`?after=<seq>`） |
+| POST | `/nodes/<id>/share` | 分享给活跃用户 + 邮件通知 |
+| DELETE | `/nodes/<id>/share/<grantee_id>` | 取消分享 |
+| POST | `/nodes/batch-authorize` | 批量授权 / 撤销（支持 recursive） |
+| POST | `/nodes/<id>/transfer` | 转让所有权（密文重加密；支持 recursive） |
+| POST | `/nodes/import/batch` | JSON 批量导入 |
+| POST | `/nodes/import/file` | 通用文件导入（按扩展名分流） |
+| POST | `/nodes/<parent_id>/import` | Markdown / 文本导入 |
+| POST | `/nodes/<parent_id>/import-word` | Word 导入（.docx 直解，.doc 走 LibreOffice） |
+| POST | `/nodes/<parent_id>/import-excel` | Excel 导入（多 Sheet → 表格） |
+| POST | `/images/upload` | 图片上传（魔数识别、随机文件名） |
+| POST | `/images/localize-external` | 启动全库外链图片本地化后台任务 |
+| GET | `/images/localize-external/status` | 查询任务进度 |
+| GET | `/users` | 可分享的活跃用户（排除自己） |
+
+管理 `/api/admin`（`routes/admin.py`，均需 `@admin_required`）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/users` | 用户列表（不含密码 / Key 材料，只给 `has_api_key`） |
+| POST | `/users` | 新建用户（邮箱必填唯一、初始密码、强制改密、预置 Key） |
+| PUT | `/users/<id>` | 改昵称 / 邮箱 / 管理员角色（邮箱不可清空，角色保护） |
+| POST | `/users/<id>/reset-password` | 重置为初始密码（不能重置自己） |
+| POST | `/users/<id>/approve` | 审批激活 |
+| POST | `/users/<id>/deactivate` | 停用（不能停自己，Session 与 Key 立即失效） |
+
+其他（`core/app.py`、`routes/views.py`）：`GET /api/health`、`GET /robots.txt`、`GET /`（SPA）、`GET /images/<filename>`（需登录）、`/static/...`（Flask 静态目录）。
+
+### 前端模块（`web/static/js/`）
+
+- `i18n.js`：中英字典（en/zh 各 286 key）、`apply()`、语言切换与订阅；初始化时扫描 `data-i18n*` 属性。
+- `auth.js`：`Auth` 模块——登录 / 注册（复用弹窗，支持 `admin-create` 模式）、bootstrap 提示、强制改密、个人资料、API Key 展示与轮换、账号下拉、语言切换重渲染。
+- `editor.js`：`WikiEditor`——块模型（按空行切块）、Markdown 渲染管线（marked + KaTeX 扩展 + DOMPurify + Mermaid）、所有者 Vditor IR 懒加载挂载、只读逐块渲染、表格单元格编辑、粘贴、标题、锁定、图片上传 hook、高亮、自动保存（60s）与状态指示。
+- `tree.js`：`Tree`——树渲染与手风琴、右键菜单、拖拽与多选批量移动、越界自动滚动、搜索、文档保护开关、批量导入辅助。
+- `semantic.js`：`SemanticSearch`——侧栏模式切换、安全的 DOM 渲染、语义查询、索引完成事件轮询 toast。
+- `images.js`：`ImageFix`——触发「修复图片」后台任务、进度轮询与页面刷新后恢复。
+- `api_docs.js`：`ApiDocs`——从 `/static/api-docs.json` 取数渲染 Tab、参数表、代码样例与复制。
+- `app.js`：`App` 主控（Ctrl+S、弹窗事件）与 `AdminPanel` 用户管理界面。
+- `marked.min.js`：本地化 Markdown 解析器。
 
 ---
 
 ## 工程亮点
 
-### 1. 内容加密与权限模型
+### 1. 加密与权限模型
 
-- 文章内容用随机 AES-256-GCM 密钥加密，AES 密钥再用所有者 RSA-2048 公钥包裹（RSA-OAEP-SHA256）；数据库被拖走也读不出明文。
-- 分享 / 转让时用新所有者公钥重新包裹密钥；每用户独立 RSA 密钥对，私钥只存服务端。
-- 锁定文章每次都要求密码（不跨请求保留解锁），且被排除出语义索引与 API；文档保护在 API 视角按**完整祖先链**排除整棵子树。
-- 权限过滤覆盖列表、详情、标题搜索、语义检索、移动 / 导入 / 删除；不能把节点挂到他人树下。
+- `services/crypto.py`：AES-256-GCM 随机密钥加密内容，RSA-2048 OAEP-SHA256 包裹 AES 密钥；article 自动加密，document 明文；分享 / 转让重新包裹密钥。
+- 锁定文章：密码只存 werkzeug 哈希；每次打开需解锁（不跨请求保留）；索引器跳过锁定文章，API 详情 403、检索排除。
+- 文档保护：`_in_api_hidden_subtree()` 沿完整祖先链判断；列表过滤、详情 403、标题 / 语义检索排除；Web Session 不受影响。
+- 数据权限：创建 / 移动 / 批量导入 / 转让 / 删除校验所有者；删除含他人子节点拒绝；授权节点补全祖先链展示。
 
-### 2. 安全基线（默认开启，代码内强制）
+### 2. 安全基线
 
-- API Key 只存 sha256 哈希 + 前缀；`before_request` 全局只读守卫，不依赖各路由自觉。
-- 初始密码账号的后端写拦截：除改密 / 登出 / 重新登录外一律 403，强制改密不只靠前端弹窗。
-- 登录：IP 20 次/5 分钟 + 账号 10 次/15 分钟限流；未知账号也执行 dummy scrypt 降低时序枚举；可选 TOTP。
-- 所有非 GET 请求校验同源 `Origin` / `Referer`；上传按魔数识别且单张 ≤20MB；请求体上限 64MB。
-- 安全响应头：CSP `script-src 'self'` + 3 个 Vditor vendor 文件 sha256；`X-Frame-Options: DENY`、`nosniff`、`Referrer-Policy`、`Permissions-Policy`、`X-Robots-Tag`；`/images/*.svg` 直接访问加 CSP sandbox。
-- 渲染防 XSS：阅读路径 `marked → KaTeX → DOMPurify`，DOMPurify 缺失时 fail closed；Mermaid `securityLevel: 'antiscript'` + SVG 再过 DOMPurify。
-- 外链图片下载做 SSRF 防护（仅 http/https、拒绝内网 / 回环 / 链路本地地址、重定向逐跳校验）与时间 / 大小预算。
-- `SECRET_KEY` 不落源码、不提交 Git；`.env` 权限 600。
+- 只读 API Key：`before_request` 全局守卫 + `services/api_key.py` 只存 sha256 哈希；校验不泄露信息。
+- 账号生命周期：统一 `provision_user()`；初始密码后端写拦截；登录失败 IP / 账号双限流 + dummy scrypt；停用即时失效。
+- 请求防护：同源 Origin / Referer 校验；CSP + 安全响应头；上传大小 / 魔数校验；请求体 64MB；SVG 直访 sandbox CSP。
+- 内容安全：阅读路径 DOMPurify（缺失 fail closed）；Mermaid `antiscript` + SVG 再过 DOMPurify；外链图片 SSRF 防护（DNS 解析全公网地址、逐跳重定向校验、大小 / 时间预算）。
+- 密钥管理：`SECRET_KEY` 仅来自 `.env` / 环境变量；`.env` 权限 600 且被 `.gitignore` 排除；无源码兜底密钥。
 
-### 3. 编辑器双管线（Vditor IR + 分块只读渲染）
+### 3. 编辑器双管线
 
-- 编辑面使用本地化 **Vditor 3.10.8（MIT）** IR 模式，整包放在 `web/static/vendor/vditor/`，**不走 CDN**；懒加载，登录页与只读视图不加载。
-- 只读面保留自研分块管线，逐块解析 / 消毒 / 渲染，单块失败只显示局部错误与原始 Markdown，不会整页崩。
-- 唯一存储格式仍是 Markdown（隐藏的 `#markdown-editor` 源缓存）；`getValue()` 通过 600ms 防抖同步回源，保存 / 自动保存 / 锁定 / 分享管线不变。
-- 图片上传接入 Vditor `upload.handler`，统一返回 `{msg, code:0, data:{errFiles, succMap}}`，仍走本站鉴权与魔数校验。
-- 升级 Vditor 后需重算 CSP 哈希（详见下方）。
+- 编辑面（所有者）：本地化 Vditor 3.10.8 IR（`web/static/vendor/vditor`，无 CDN），懒加载；`getValue()` 为唯一内容源，600ms 防抖同步到隐藏的 `#markdown-editor`；`after` 回调前只缓存待灌入内容。
+- 只读面（非所有者）：逐块 `marked → KaTeX → DOMPurify → Mermaid`，单块异常只降级 `.block-error`，绝不整页重渲染。
+- CSP 只对 `icons/ant.js`、`i18n/zh_CN.js`、`i18n/en_US.js` 放行 sha256，不使用 `unsafe-inline` / `eval`；升级 Vditor 必须重算（见下方）。
+- 图片上传返回值严格为 `{msg, code:0, data:{errFiles, succMap}}`；粘贴文本 Markdown 走切块渲染，`Ctrl/⌘+Shift+V` 保留源码。
 
 ### 4. 本地语义检索与异步索引
 
-- `sqlite-vec` 虚拟表与业务表同库；向量 1024 维、L2 归一化，KNN 候选池扩大后按节点去重。
-- 支持 BGE（bert 系：右填充 + `[CLS]` 池化 + 中文检索指令）与 Qwen3（左填充 + last-token 池化 + 英文检索指令），运行时按 `config.json` 的 `model_type` 自动切换。
-- 分块以 `# 标题` 为前缀、按空行段落贪心累积并保留 15% 重叠；内容指纹（标题 + 明文 SHA-256）判断增量。
-- 保存后的重建走「后台线程 + 去重队列 + 进程内事件」；前端轮询 `index-events` 显示 toast，请求不被阻塞；gunicorn 固定单 worker 以共享模型与事件内存。
-- 无模型 / 无依赖时优雅降级：检索返回 503，索引任务跳过，不影响编辑与其它功能。
+- `services/embedding.py`：模型进程内懒加载单例；按 `config.json.model_type` 区分 BERT 系（BGE：右填充 + `[CLS]` 池化 + 中文指令）与 Qwen 系（左填充 + last-token 池化 + 英文指令）；支持 CPU / CUDA 与 fp32 / bf16 / fp16。
+- `services/chunker.py`：每块以文章标题开头，段落贪心累积，15% 重叠，超长硬切。
+- `services/vector_store.py`：两套静态 SQL（Web 版仅排除锁定；API 版额外排除 `api_hidden`），候选池 `max(limit*40, 200)`，每节点保留最近一块。
+- `services/index_queue.py`：后台 daemon 线程 + 去重队列 + 进程内事件 deque（maxlen 500）；`index-events` 轮询驱动前端 toast；gunicorn 固定单 worker 共享状态。
+- 模型缺失 / 依赖缺失时优雅降级：`embedding_available()` 检查后索引返回 `skipped`，检索返回 503，不产生错误栈噪音。
 
-### 5. 账号闭环与只读 API 体系
+### 5. 账号闭环与内置 API 文档
 
-- 建号统一走 `services/users.py::provision_user()`：密码哈希、RSA 密钥对、初始密码标记、默认 API Key 一次完成，避免漏项。
-- 默认 Key 明文不可回显；轮换限流且旧 Key 立即失效；管理端用户列表只返回 `has_api_key` 布尔。
-- API 文档由 `web/static/api-docs.json` 单一数据源驱动，界面按 Tab 渲染，随语言切换刷新；文档只登记只读接口。
-- 旧库启动自动补列 / 补 Key，兼容历史数据（`_migrate_schema`、`_bootstrap_admin`、`_init_vector_schema` 全部幂等）。
+- `provision_user()` 单一路径建号（密码哈希、RSA 密钥、初始密码标记、默认 Key）；引导管理员空邮箱哨兵与 `admin` 别名。
+- 默认 Key 不落明文；`GET /api/auth/api-key` 只返回元信息；管理端只返回 `has_api_key`；轮换限流且旧 Key 立即失效。
+- API 文档由 `api-docs.json` 驱动，`api_docs.js` 只渲染；文档与端点同步维护；示例 Key 始终为占位值。
 
 ### 6. 导入、外链本地化与前端体验
 
-- Word 导入保留段落 / 图片 / 链接原始顺序；`.doc` 自动找 LibreOffice（macOS 也探测默认安装路径）；Excel 多 Sheet 转表格；导入内容自动加密并入索引队列。
-- 外链图片本地化：并发下载去重、代码块与行内代码不误伤、引用式图片定义按需改写、保留失败外链；批量任务由后台线程 + 前端轮询进度。
-- 前端无框架、无构建步骤；Ink & Paper 设计令牌集中管理；顶栏只保留语言胶囊 + 账号下拉；所有文案走 i18n，`check_i18n.py` 自动校验前后端翻译覆盖。
-- 后端按 `core / models / routes / services` 分层；配置、数据、日志、密钥全部外置且不随 Git 提交。
-
----
-
-## 项目结构
-
-```text
-ops-wiki/
-├── run.sh                     # 一键初始化 + 启动 / 停止 / 状态 / 模型下载
-├── .env.example               # 唯一配置模板（复制为 .env 后按需修改）
-├── requirements.txt           # Linux / Windows 依赖（CPU PyTorch）
-├── requirements-mac-arm.txt   # macOS Apple Silicon 依赖
-├── wsgi.py                    # WSGI 入口
-├── scripts/
-│   ├── init_security_env.py   # 生成 / 补齐 .env 与可选 TOTP
-│   ├── download_model.py      # 下载 embedding 模型
-│   ├── build_vectors.py       # 批量 / 重建向量索引
-│   ├── manage_users.py        # 用户管理 CLI
-│   ├── manage_api_key.py      # API Key 管理 CLI
-│   └── check_i18n.py          # 中英翻译一致性检查
-├── src/ops_wiki/
-│   ├── core/                  # 应用工厂、配置、扩展
-│   ├── models/                # User / Node / NodePermission / ApiKey
-│   ├── routes/                # auth / views / admin 蓝图
-│   └── services/              # 加密、账号、安全、检索、索引、导入图片、i18n
-└── web/
-    ├── templates/index.html   # 单页应用入口
-    └── static/
-        ├── css/style.css      # Ink & Paper 样式与设计令牌
-        ├── js/                # 原生 JS 模块（无构建）
-        └── vendor/            # 本地化 Vditor / Mermaid / KaTeX / DOMPurify
-```
+- Word 解析（`python-docx`）保留段落 / 图片 / 链接顺序；`.doc` 自动探测 `soffice` / `libreoffice` / macOS 默认路径；Excel（`openpyxl`）多 Sheet 转表格。
+- 外链图片：代码围栏与行内代码掩码处理；引用式图片定义按需改写；并发下载 + 超时预算；后台全库任务（`image_jobs.py`）按用户隔离并逐个节点提交。
+- 前端零框架 / 零构建；Ink & Paper 设计令牌集中在 `style.css`；顶栏仅语言胶囊 + 账号下拉；所有交互文案走 i18n；`app.js` / `tree.js` 等模块均为 IIFE 命名空间。
+- 运行时可移植：配置、数据、日志、密钥全部外置；`run.sh` 自动生成环境与依赖；SQLite WAL 支持并发读，单进程模型适配个人 / 小团队部署。
 
 ---
 
@@ -328,19 +439,17 @@ ops-wiki/
 
 ### 备份
 
-备份 `data/`（`db/wiki.sqlite` 及 WAL 文件、`imgs/`）与 `.env`。数据库包含 RSA 私钥与加密内容，请限制访问权限。停止服务后复制最稳妥（或使用 SQLite 在线备份工具）。
+备份 `.env`、`OPS_WIKI_DATA_DIR` 指向的数据（含 `db/wiki.sqlite`、WAL 伴生文件与 `imgs/`）以及 `OPS_WIKI_EMBED_MODEL` 指向的模型目录（如已下载）。数据库包含 RSA 私钥与密文内容，限制访问权限；停止服务后复制最稳妥，或使用 SQLite 在线备份。
 
 ### 重置管理员密码
 
 ```bash
-./run.sh python scripts/manage_users.py passwd --email admin
+./run.sh python scripts/manage_users.py passwd --email admin   # 未绑定邮箱时
 ```
 
-重置后下次登录仍会要求强制改密。
+重置后下次登录仍需强制改密。
 
 ### 升级 Vditor 后更新 CSP 哈希
-
-Vditor 通过内联注入加载图标与语言包，CSP 只放行这 3 个固定文件的 sha256。升级后必须重算并替换 `src/ops_wiki/core/app.py` 中 `_APP_CSP` 的值（不要改用 `unsafe-inline` / `eval`）：
 
 ```bash
 cd web/static/vendor/vditor/dist/js
@@ -349,14 +458,16 @@ for f in icons/ant.js i18n/zh_CN.js i18n/en_US.js; do
 done
 ```
 
+将输出替换到 `src/ops_wiki/core/app.py::_APP_CSP` 的 `script-src`（只放行这三个文件，禁止 `unsafe-inline` / `eval`）。
+
 ### 公网访问建议
 
-默认只监听 `127.0.0.1`，适合本机使用。若要对外提供访问：
+默认监听 `127.0.0.1`，适合本机使用。对外提供访问时：
 
-1. 优先使用 **HTTPS 反向代理**（如 Nginx / Caddy）或 **VPN / 内网穿透组网**（如 Tailscale / WireGuard）提供访问控制与加密。
-2. `.env` 中将 `OPS_WIKI_COOKIE_SECURE=1`，并保持公开注册关闭（`OPS_WIKI_ALLOW_REGISTRATION=0`）。
-3. 使用长且唯一的密码；建议开启 TOTP；按需设置 `OPS_WIKI_HSTS=1`、`OPS_WIKI_ALLOWED_ORIGINS`。
-4. 反向代理后保持 `OPS_WIKI_TRUST_PROXY=1`，并确保只由可信代理访问应用端口。
+1. 优先使用 HTTPS 反向代理（Nginx / Caddy）或 VPN / 内网组网（Tailscale / WireGuard）。
+2. `.env` 设置 `OPS_WIKI_COOKIE_SECURE=1`，保持 `OPS_WIKI_ALLOW_REGISTRATION=0`。
+3. 使用长且唯一的密码；按需设置 `OPS_WIKI_HSTS=1`、`OPS_WIKI_ALLOWED_ORIGINS`。
+4. 反向代理后保持 `OPS_WIKI_TRUST_PROXY=1`，并确保只有可信代理能访问应用端口。
 
 ## 许可
 

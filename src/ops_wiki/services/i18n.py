@@ -119,7 +119,6 @@ EN = {
     # 认证 / Authentication
     '注册已关闭': 'Registration is closed',
     '初始化令牌错误': 'Invalid setup token',
-    '两步验证码错误': 'Invalid two-factor code',
     '尝试过于频繁，请稍后再试': 'Too many attempts; please try again later',
     '请求来源不合法': 'Invalid request origin',
     '文件过大': 'File is too large',

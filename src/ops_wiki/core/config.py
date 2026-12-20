@@ -65,8 +65,8 @@ _IMAGES_DIR = os.path.join(_ASSET_ROOT, 'imgs')
 os.makedirs(_DB_DIR, exist_ok=True)
 os.makedirs(_IMAGES_DIR, exist_ok=True)
 
-# 用户显式指定了 embedding 模型目录时按其解析，否则放在数据目录下
-# Use an explicit embedding model directory when given; otherwise keep it under the data dir
+# 用户显式指定了 embedding 模型目录时按其解析，否则放在 OPS_WIKI_DATA_DIR 下
+# Use an explicit embedding model directory when given; otherwise keep it under OPS_WIKI_DATA_DIR
 _EMBED_MODEL_ENV = os.environ.get('OPS_WIKI_EMBED_MODEL', '').strip()
 _EMBED_MODEL_PATH = (
     _resolve_path(_EMBED_MODEL_ENV)
@@ -105,12 +105,10 @@ class Config:
     ]
     ENABLE_HSTS = os.environ.get('OPS_WIKI_HSTS', '0') == '1'
 
-    # 注册与两步验证：默认关闭公开注册；TOTP 密钥为空时自动禁用 2FA
-    # Registration and 2FA: public registration is off by default; empty TOTP secret disables 2FA
+    # 注册：默认关闭公开注册
+    # Registration: public registration is off by default
     ALLOW_REGISTRATION = os.environ.get('OPS_WIKI_ALLOW_REGISTRATION', '0') == '1'
     SETUP_TOKEN = os.environ.get('OPS_WIKI_SETUP_TOKEN', '')
-    TOTP_SECRET = os.environ.get('OPS_WIKI_TOTP_SECRET', '').strip()
-    TOTP_ISSUER = os.environ.get('OPS_WIKI_TOTP_ISSUER', 'OpsWiki')
     MIN_PASSWORD_LENGTH = int(os.environ.get('OPS_WIKI_MIN_PASSWORD_LENGTH', '12'))
 
     # 数据库文件路径（模块级常量同值，供脚本直接引用）

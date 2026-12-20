@@ -58,7 +58,7 @@ init_env_file() {
         return 1
     fi
     if ! out=$("${py}" "${PROJECT_DIR}/scripts/init_security_env.py" \
-        --env-file "${ENV_FILE}" --log-dir "${LOG_DIR}" 2>&1); then
+        --env-file "${ENV_FILE}" 2>&1); then
         echo "${out}" >&2
         return 1
     fi

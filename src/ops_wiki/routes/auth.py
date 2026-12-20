@@ -21,7 +21,6 @@ from ..services.security import (
     SlidingWindowLimiter,
     client_ip,
     password_error,
-    verify_totp,
 )
 from ..services.users import ADMIN_ALIAS, DEFAULT_PASSWORD
 
@@ -79,7 +78,6 @@ def auth_config():
     )
     return jsonify({
         'registration_enabled': bool(current_app.config.get('ALLOW_REGISTRATION')),
-        'totp_required': bool(current_app.config.get('TOTP_SECRET')),
         'bootstrap': {
             'show': bootstrap_pending,
             'username': ADMIN_ALIAS,
@@ -176,15 +174,14 @@ def _resolve_login_user(identifier: str) -> User | None:
     return None
 
 
-# 用户登录（账号 = 邮箱，或未绑定邮箱管理员的 “admin” 别名；密码 + 可选 TOTP；账号需已激活）
+# 用户登录（账号 = 邮箱，或未绑定邮箱管理员的 “admin” 别名；密码登录，账号需已激活）
 # Log in (account = email, or the “admin” alias for an admin without a bound
-# email; password + optional TOTP; the account must be active)
+# email; password login; the account must be active)
 @auth_bp.route('/login', methods=['POST'])
 def login():
     data = request.get_json(silent=True) or {}
     identifier = (data.get('email') or data.get('account') or '').strip()
     password = data.get('password') or ''
-    code = (data.get('totp') or '').strip()
 
     ip = client_ip()
     ident_key = f'login:id:{identifier.lower()}'
@@ -215,13 +212,6 @@ def login():
     if not user.is_active:
         logger.info('auth.login rejected ip=%s account=%s reason=inactive', ip, identifier)
         return jsonify({'error': '账户待审批，请联系管理员'}), 403
-
-    totp_secret = current_app.config.get('TOTP_SECRET') or ''
-    if totp_secret and not verify_totp(totp_secret, code):
-        _LOGIN_IP_LIMITER.hit(f'login:ip:{ip}')
-        _LOGIN_EMAIL_LIMITER.hit(ident_key)
-        logger.info('auth.login failed ip=%s account=%s reason=bad_totp', ip, identifier)
-        return jsonify({'error': '两步验证码错误'}), 401
 
     # 登录成功：清掉旧 session 数据并开启 12 小时持久会话
     # On success: clear stale session data and start a 12-hour permanent session

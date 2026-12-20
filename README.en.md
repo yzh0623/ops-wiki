@@ -2,14 +2,13 @@
 
 English | [中文](README.md)
 
-A lightweight personal / team knowledge base built on Flask + SQLite: tree-structured documents, Markdown rich-text editing, article-level encryption, sharing and password locks, local semantic search, and **read-only API keys** for machine callers.
+A lightweight personal / team knowledge base built on **Flask 3 + SQLite (WAL) + sqlite-vec**, with a single-page front end and no build step. It provides tree-structured documents, Markdown rich-text editing (Vditor IR for editing, block-by-block rendering for reading), article-level encryption, sharing and password locks, local semantic search, and **read-only API keys** for machine callers.
 
 - **Zero external services**: database, vector index, images and sessions are all local — no Redis, PostgreSQL or vector database
-- **One-command start**: the first `./run.sh start` generates config, prepares the Python environment and starts the service
-- **One config file**: the project-root `.env` (auto-created from `.env.example` on first run)
-- **Dual editor/renderer pipeline**: owners edit with a locally vendored Vditor IR editor; read-only views render block by block with per-block failure isolation
-- **Secure by default**: AES-256-GCM + RSA-2048 hybrid encryption for articles; globally read-only API keys; login rate limits, CSRF, CSP, DOMPurify and SSRF protection
-- **Bilingual**: UI, backend messages, share emails and API docs switch between Chinese and English
+- **One-command start**: the first `./run.sh start` generates `.env`, prepares Python and starts the service
+- **Centralised config**: edit only the project-root `.env` (template `.env.example`, auto-created on first run)
+- **Secure by default**: AES-256-GCM + RSA-2048 hybrid encryption; globally read-only API keys; login rate limits, CSRF, CSP, DOMPurify and SSRF protection
+- **Bilingual**: UI, backend messages, share emails and built-in API docs switch between Chinese and English
 
 ---
 
@@ -18,10 +17,10 @@ A lightweight personal / team knowledge base built on Flask + SQLite: tree-struc
 ### Requirements
 
 - Linux / macOS (Windows: use WSL2)
-- Python 3.10–3.12 (3.12 recommended; conda or `python3 -m venv` both work)
+- Python 3.10–3.12 (3.12 recommended; `run.sh` prefers 3.12 / 3.11 / 3.10 automatically)
 - Optional: conda (creates a `wiki` env when available; otherwise a project `.venv` is created)
 - Optional: LibreOffice (only needed for legacy `.doc` import)
-- Optional: semantic-search model (~1.2GB; everything else works without it)
+- Optional: local embedding model (~1.2GB; every non-semantic feature works without it)
 
 ### Start with one command
 
@@ -34,9 +33,9 @@ cd ops-wiki
 The first run automatically:
 
 1. Creates `.env` from `.env.example` and writes a random `OPS_WIKI_SECRET_KEY` (mode 600, git-ignored)
-2. Finds a usable conda `wiki` env or project `.venv`; if missing, creates one and installs dependencies (CPU PyTorch; the first install may take a few minutes)
-3. Starts gunicorn (one worker, 8 threads) on `OPS_WIKI_HOST:OPS_WIKI_PORT` from `.env` (default `127.0.0.1:5100`)
-4. Creates tables, bootstraps the admin account and provisions read-only API keys
+2. Finds a usable conda `wiki` env or `.venv`; if missing, creates one and installs `requirements.txt` (macOS arm64 uses `requirements-mac-arm.txt`, CPU PyTorch)
+3. Starts gunicorn with one worker + 8 gthreads on `OPS_WIKI_HOST:OPS_WIKI_PORT` from `.env` (default `127.0.0.1:5100`)
+4. On startup the app creates tables, migrates old databases, bootstraps the admin account and backfills default read-only API keys
 
 Open <http://127.0.0.1:5100>. The first login is:
 
@@ -44,9 +43,9 @@ Open <http://127.0.0.1:5100>. The first login is:
 |---|---|
 | `admin` | `123456` |
 
-The first login is **forced to change the password** (12+ characters, not equal to the initial password, current password or account name). Once you bind an email to the admin in User Management, the `admin` alias stops working and you log in with the email.
+The first login is **forced to change the password** (default 12+ characters, not equal to the initial password, current password or account name). Once you bind an email in User Management, the `admin` alias stops working and you log in with the email.
 
-> Management scripts use the project interpreter, e.g. `./run.sh python scripts/manage_users.py list`; no manual conda / venv activation needed.
+> Run scripts with the project interpreter: `./run.sh python scripts/<script>.py`; no manual conda / venv activation needed.
 
 ### Enable semantic search (recommended)
 
@@ -54,29 +53,25 @@ The first login is **forced to change the password** (12+ characters, not equal 
 ./run.sh model
 ```
 
-The script downloads the model named by `OPS_WIKI_EMBED_REPO` (default `Qwen/Qwen3-Embedding-0.6B`, 1024-d) into `<DATA_DIR>/models/embedding`. Semantic search then works automatically (loaded lazily on the first query; `./run.sh restart` is also fine).
-
-If Hugging Face is slow or blocked, use a mirror:
+The script reads `OPS_WIKI_EMBED_REPO` from `.env` (default `Qwen/Qwen3-Embedding-0.6B`, 1024-d) and downloads it to `<OPS_WIKI_DATA_DIR>/models/embedding` (or the directory in `OPS_WIKI_EMBED_MODEL`). Once present, the model is loaded lazily on the first query; `./run.sh restart` also triggers background preloading.
 
 ```bash
-./run.sh model --mirror https://hf-mirror.com
-# or:
-HF_ENDPOINT=https://hf-mirror.com ./run.sh model
-# or use another 1024-d model:
-./run.sh model --repo BAAI/bge-large-zh-v1.5
+./run.sh model --mirror https://hf-mirror.com      # use a Hugging Face mirror
+./run.sh model --repo BAAI/bge-large-zh-v1.5       # use another 1024-d model
 ```
 
-Without the model the app still starts and edits normally: semantic search returns 503 and background re-indexing skips quietly.
+- Without the model the app runs normally: semantic search returns `503` and background re-indexing quietly returns `status=skipped`, leaving editing and every other feature untouched.
+- The script checks `hidden_size == 1024` in the model's `config.json` so it cannot clash with the fixed vector table.
 
 ### Day-to-day commands
 
 | Command | Purpose |
 |---|---|
-| `./run.sh start` | Start (bootstraps `.env` and runtime on first run) |
+| `./run.sh start` | Start (bootstraps `.env` and dependencies on first run) |
 | `./run.sh stop` | Stop the service |
 | `./run.sh restart` | Restart |
-| `./run.sh status` | Show process, port, config, data directory and logs |
-| `./run.sh setup` | Initialise only (`.env` + dependencies), do not start |
+| `./run.sh status` | Show process, bind address, config file and logs |
+| `./run.sh setup` | Initialise `.env` + Python env only, do not start |
 | `./run.sh model [args]` | Download / check the embedding model |
 | `./run.sh python <script> [args]` | Run a script with the project interpreter |
 
@@ -86,57 +81,38 @@ Logs and PID files default to `./.run/logs/` (override with `LOG_DIR` in `.env`)
 
 ## Configuration: edit only `.env`
 
-Every tunable lives in the project-root `.env`; no personal paths remain in code. `./run.sh start` or `./run.sh setup` creates it from `.env.example` and generates the secret automatically. You can also copy it manually:
+Config flow: `run.sh` sources `.env` for default resolution; `core/config.py::_load_env_file()` reads the same file with `os.environ.setdefault` (no `python-dotenv` dependency; `OPS_WIKI_ENV_FILE` can point at a test file). No source paths need editing.
 
-```bash
-cp .env.example .env
-```
-
-### Common settings (usually the only ones you need)
+### Common settings
 
 | Variable | Default | Description |
 |---|---|---|
-| `OPS_WIKI_SECRET_KEY` | auto-generated | Session signing secret; **keep it private**; generated and written back when empty |
-| `OPS_WIKI_HOST` | `127.0.0.1` | Bind address; use `0.0.0.0` for LAN / public access (with HTTPS and strong passwords) |
-| `OPS_WIKI_PORT` | `5100` | Service port |
-| `OPS_WIKI_DATA_DIR` | `./data` | Data root for `db/wiki.sqlite`, `imgs/`, `models/embedding/`; relative paths resolve from the project root |
+| `OPS_WIKI_SECRET_KEY` | auto-generated | Session signing secret; generated and written back by `init_security_env.py` when empty; **keep private / never commit** |
+| `OPS_WIKI_HOST` | `127.0.0.1` | Bind address; use `0.0.0.0` for LAN / public access (with HTTPS + strong passwords) |
+| `OPS_WIKI_PORT` | `5100` | Listen port |
+| `OPS_WIKI_DATA_DIR` | `./data` | Runtime data root; relative paths resolve from the project root |
 | `OPS_WIKI_EMBED_MODEL` | empty | Model directory; empty means `<DATA_DIR>/models/embedding` |
-| `OPS_WIKI_EMBED_REPO` | `Qwen/Qwen3-Embedding-0.6B` | Repository fetched by `./run.sh model`; must be 1024-d |
-| `OPS_WIKI_EMBED_DEVICE` | `cpu` | `cpu` or `gpu` (falls back to CPU when CUDA is unavailable) |
+| `OPS_WIKI_EMBED_REPO` | `Qwen/Qwen3-Embedding-0.6B` | Repository fetched by `./run.sh model` (1024-d) |
+| `OPS_WIKI_EMBED_DEVICE` | `cpu` | `cpu` / `gpu` (falls back to CPU when CUDA is unavailable) |
+| `OPS_WIKI_EMBED_DTYPE` | `fp32` | `fp32` / `bf16` / `fp16` |
+| `OPS_WIKI_EMBED_WARMUP` | `true` | Preload model in background at startup; `false` defers to first use |
 
-### Optional settings
+### Optional / security settings
 
 | Variable | Default | Description |
 |---|---|---|
-| `OPS_WIKI_COOKIE_SECURE` | `0` (example file) | Set `1` behind HTTPS; keep `0` for local HTTP or browsers will not send the session cookie |
-| `OPS_WIKI_TOTP_SECRET` | empty | Empty disables 2FA; set a base32 secret to enable (see TOTP below) |
-| `OPS_WIKI_ALLOW_REGISTRATION` | `0` | Public registration; off by default — add users via the admin panel or CLI |
-| `OPS_WIKI_TRUST_PROXY` | `1` | Trust `X-Forwarded-*` behind a reverse proxy; set `0` for direct access |
-| `OPS_WIKI_HSTS` | `0` | Set `1` under HTTPS to enable `Strict-Transport-Security` |
-| `OPS_WIKI_MAIL_SERVER` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_SENDER` | empty | Share notification emails; falls back to logging when unset |
-| `LOG_DIR` | `./.run/logs` | Log / PID directory |
-| `PYTHON_BIN` / `CONDA_ENV` / `CONDA_BASE` | auto-detected | Override interpreter or conda environment (`CONDA_ENV` defaults to `wiki`) |
-
-### Data directory
-
-Default `<project>/data/` (git-ignored):
-
-```text
-data/
-├── db/wiki.sqlite        # business tables + vector tables (WAL)
-├── imgs/                 # uploaded / imported / localised images
-└── models/embedding/     # semantic model (downloaded by ./run.sh model)
-```
-
-Back up both `data/` and `.env`. The database stores RSA private keys and encrypted content, so protect it as sensitive data.
-
-### Enable TOTP 2FA (optional)
-
-```bash
-./run.sh python scripts/init_security_env.py --enable-totp --account your@email
-```
-
-The command writes `OPS_WIKI_TOTP_SECRET` and `.run/logs/totp-setup.txt` (with an `otpauth://` URI). Import it into your authenticator first, then restart. **Never enable TOTP remotely when you cannot retrieve the secret.** To disable it, clear `OPS_WIKI_TOTP_SECRET` in `.env` and restart.
+| `OPS_WIKI_COOKIE_SECURE` | `0` in example file, `1` in code | Set `1` behind HTTPS; use `0` for local HTTP or browsers will drop the cookie |
+| `OPS_WIKI_ALLOW_REGISTRATION` | `0` | Public registration, off by default |
+| `OPS_WIKI_SETUP_TOKEN` | empty | Setup token required only when public registration is on for the first user on an empty DB |
+| `OPS_WIKI_TRUST_PROXY` | `1` | Trust `X-Forwarded-*` behind a reverse proxy (`ProxyFix`) |
+| `OPS_WIKI_ALLOWED_ORIGINS` | empty | Extra allowed same-origin origins, comma-separated |
+| `OPS_WIKI_HSTS` | `0` | Set `1` under HTTPS to send `Strict-Transport-Security` |
+| `OPS_WIKI_MAX_UPLOAD_MB` | `64` | Request body limit (MB) |
+| `OPS_WIKI_SESSION_HOURS` | `12` | Session lifetime (hours) |
+| `OPS_WIKI_MIN_PASSWORD_LENGTH` | `12` | Minimum new password length |
+| `OPS_WIKI_MAIL_SERVER` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_SENDER` | empty / 587 | SMTP for share notifications; falls back to logging when unset |
+| `LOG_DIR` | `./.run/logs` | Log and PID directory |
+| `PYTHON_BIN` / `CONDA_ENV` / `CONDA_BASE` | auto-detected | Override interpreter or conda env (`CONDA_ENV` defaults to `wiki`) |
 
 ---
 
@@ -144,56 +120,54 @@ The command writes `OPS_WIKI_TOTP_SECRET` and `.run/logs/totp-setup.txt` (with a
 
 ### Accounts and user management
 
-- **Bootstrap**: an empty database creates `admin / 123456` (no bound email) on first start; the first page load shows a hint that disappears after the admin's first login.
-- **Forced password change**: initial-password accounts (bootstrapped admin, admin-created users, reset users) must change it after login; the backend returns 403 for other non-GET requests, so scripts cannot bypass the dialog.
-- **Admin panel**: list users (role / status / last login / still on initial password / has API key), create users, edit nickname and email, grant / revoke admin, reset passwords, approve and deactivate.
-- **Email rules**: the email is the login name, case-insensitive and unique; once bound it cannot be unbound, only rebound by an admin; binding an email to the admin disables the `admin` alias.
-- **Role rules**: you cannot revoke your own admin role, revoke an admin without a bound email (it would lock the account out), reset your own password or deactivate yourself.
-- **Default API key per user**: every account (including admins) gets one read-only key at creation; existing users are backfilled on startup.
+- An empty DB creates the bootstrap admin `admin / 123456` (`email=''` sentinel, forced password change) on first start; the first page open shows the hint, which disappears after the admin's first login.
+- **Backend write block** for initial-password accounts (bootstrap admin, admin-created users, reset users): every non-GET request except change-password / logout / login returns 403.
+- Admin panel: user list (role / status / last login / still on initial password / has API key), create, edit nickname and email, grant / revoke admin, reset password, approve, deactivate.
+- Email is the login name, case-insensitive and unique; once bound it cannot be unbound, only rebound by an admin; binding an email to the admin disables the `admin` alias.
+- Role guards: cannot revoke your own admin; cannot revoke an admin with no bound email; cannot reset your own password; cannot deactivate yourself.
+- Account creation always goes through `services/users.py::provision_user()`: password hash, RSA key pair, initial-password flag and default read-only API key in one call; existing users are backfilled on startup.
 
-### Documents and editor
+### Documents, editor and permissions
 
-- Unlimited tree of `document` folders and `article` pages; drag to move, multi-select batch move, context-menu rename, batch grant / transfer, unique sibling titles.
-- **Owner editing surface**: vendored Vditor IR (instant rendering) — typing `# `, `- `, `- [ ]`, `> `, ```` ```mermaid ````, `$$...$$` renders in place; Enter starts a new paragraph / list item; edit table cells directly; the toolbar offers undo/redo, headings, bold/italic/strikethrough, lists, tasks, quotes, code, tables, links and image upload.
-- **Read-only view**: non-owners get block-by-block rendering (`marked → KaTeX → DOMPurify → Mermaid`); a broken block only affects itself. Keyword highlighting is read-only.
-- **Saving**: `Ctrl/⌘+S` saves immediately; typing stops for one minute triggers autosave; the title bar renames the document and updates the sidebar.
-- **Password lock** (articles only): once locked, everyone (including the owner) must enter the password on every open; only a hash is stored; locked articles are excluded from the semantic index; an unlock lasts for that view only.
-- **Document protection**: context-menu toggle (owner only). When on, the node and its entire subtree are invisible / unreadable to the API and excluded from search; the web UI is unaffected.
-- **Sharing and transfer**: share with active users (they need an RSA public key); batch grant supports recursion; transfer re-encrypts encrypted articles with the new owner's public key; sharing sends an email (logs when SMTP is unset).
-- **Images**: paste / drag / toolbar upload all go through `/api/images/upload` — magic-byte validation, 20MB per image, random filenames.
+- Tree of `document` folders and `article` pages at any depth; long-press drag, multi-select batch move, context menu, rename, auto-scroll, accordion.
+- **Owner editing surface (Vditor IR)**: vendored Vditor 3.10.8, lazy-loaded; type-to-render (headings, lists, tasks, quotes, code blocks, tables, `$...$` / `$$...$$`, ```` ```mermaid ````); Enter creates a new paragraph / list item; edit table cells in place; toolbar covers undo/redo, headings, bold/italic/strikethrough, lists, tasks, quotes, code, tables, links and image upload.
+- **Read-only surface (block rendering)**: non-owners get block-by-block `marked → KaTeX → DOMPurify → Mermaid`; a broken block only shows a local error and its raw Markdown; keyword highlighting is read-only.
+- **Saving**: `Ctrl/⌘+S` saves immediately; one minute after typing stops it autosaves; the title bar renames the document and updates the sidebar; saving commits the active block first.
+- **Password lock** (articles only): every open requires the password; only a hash is stored; an unlock applies to that response only; locked articles are excluded from the semantic index and unreadable via API.
+- **Document protection** (`node.api_hidden`): context-menu toggle for owners; the node and its entire subtree are hidden / 403 / excluded from search for API clients; the web UI is unaffected.
+- **Share / batch grant / transfer**: sharing needs the recipient's RSA public key (created with the account); batch grant supports recursion; transfer re-encrypts ciphertext with the new owner's public key; sharing sends an email when SMTP is configured (logs otherwise).
+- **Images**: paste / drag / toolbar upload all go through `/api/images/upload`; magic-byte validation, 20MB per image, `secrets`-based random names; `/images/<file>` requires login and direct SVG visits get a sandbox CSP.
 
 ### File import and remote images
 
-- Import `.md` / `.txt` and common source files, `.docx` / `.doc` (Word) and `.xlsx` / `.xlsm` (Excel).
-- Word: heading styles become Markdown headings, images keep their original positions, embedded and linked images are stored locally, hyperlinks become Markdown links; legacy `.doc` needs LibreOffice headless to convert to `.docx`.
-- Excel: each sheet becomes a Markdown table.
-- Remote images in Markdown / Word are downloaded and rewritten on import; 20MB per image, 120s budget per document, 6 concurrent downloads, private / loopback addresses rejected (SSRF guard); failures keep the original URL.
-- The account menu → "Fix images" runs a background batch localisation for all your unlocked articles (idempotent, repeatable).
+- Supports `.md` / `.markdown` / `.txt` / common source files / `.docx` / `.doc` / `.xlsx` / `.xlsm`.
+- Word: heading styles become Markdown headings, embedded and linked images are stored locally in their original positions, hyperlinks become Markdown links; `.doc` is converted with LibreOffice headless (returns a clear error when unavailable; `.docx` is unaffected).
+- Excel: each sheet becomes a separate Markdown table.
+- Remote images in Markdown / Word are localised on import: 20MB per image, 120s budget per document, 6 concurrent downloads, http/https only, private / loopback / link-local addresses rejected (SSRF guard); failures keep the original URL.
+- Account menu → "Fix images": a background job scans the user's owned, unlocked articles, decrypts → downloads and rewrites → re-encrypts and re-indexes when changed; the page polls progress; idempotent.
 
 ### Semantic search
 
-- Switch the sidebar to "Semantic" and search in natural language; results show title, snippet and cosine similarity.
-- Indexed with `sqlite-vec` + a local 1024-d embedding model in the same database; articles are chunked with their title prefix and overlap.
-- Saving / creating / renaming / importing queues an async rebuild (deduplicated per article; a toast reports completion); deletion cleans up the index.
-- Results respect node permissions and exclude locked articles; API-key calls additionally exclude protected subtrees.
-- New articles are indexed automatically; rebuild or switch models with:
+- Sidebar "Semantic" mode: natural-language queries return node title, snippet, distance and similarity score, filtered by permission and excluding locked articles; API-key calls additionally exclude protected subtrees.
+- Index: `sqlite-vec` in the same database; title-prefixed, blank-line paragraph chunks (target 450 tokens, 15% overlap, max 512); 1024-d normalised vectors.
+- Incremental: content fingerprint (title + plaintext SHA-256); saving / creating / renaming / importing queues a deduplicated background rebuild, and the page polls `GET /api/nodes/index-events` for toasts; deleting a node removes its index.
+- Bulk / rebuild scripts:
 
 ```bash
-./run.sh python scripts/build_vectors.py              # incremental (content fingerprint)
-./run.sh python scripts/build_vectors.py --rebuild    # wipe and rebuild everything
+./run.sh python scripts/build_vectors.py              # incremental
+./run.sh python scripts/build_vectors.py --rebuild    # wipe and rebuild all
 ./run.sh python scripts/build_vectors.py --node-id 10 --force
 ./run.sh python scripts/build_vectors.py --prune      # drop stale chunks of deleted nodes
 ```
 
 ### Read-only API keys for machine access
 
-Every account gets a `default` key at creation. The plaintext is shown once on rotation; only the sha256 hash and prefix are stored.
-
-- Send `X-API-Key: owk_...` or `Authorization: Bearer owk_...`
-- **Globally read-only**: `POST / PUT / DELETE / PATCH` with a key always returns `403`; writes happen only in the web UI
-- A key acts as its owner's read-only identity (owned nodes + granted nodes)
-- Unreadable: protected subtrees (hidden from lists, 403 on detail, excluded from title / semantic search) and locked articles (403 on detail, excluded from search)
-- In the web UI, Account → API key shows the prefix and allows regenerate + copy once (5/hour); no endpoint ever returns someone else's key
+- Every account (admins included) gets a `default` key at creation; only the sha256 hash and prefix are stored, and the plaintext is shown once at creation (`manage_api_key.py create`) or rotation in the web UI.
+- Headers: `X-API-Key: owk_...` or `Authorization: Bearer owk_...`.
+- **Globally read-only**: any `POST / PUT / DELETE / PATCH` with a key returns 403; the guard lives in `core/app.py::before_request`, not in individual routes.
+- Permissions match the key owner (owned + granted nodes); **unreadable**: protected subtrees (hidden from lists, 403 on detail, excluded from title / semantic search) and locked articles (403 on detail, excluded from search).
+- Web UI Account dialog shows the prefix and lets you regenerate and copy once (limit 5/hour); no endpoint returns someone else's key.
+- Built-in **API Docs** (account menu → API Docs): 6 tabs (Getting started / Document tree / Node detail / Title search / Semantic search / Auxiliary), with parameters, fields, status codes and curl / Python / Java samples; single data source `web/static/api-docs.json`.
 
 ```bash
 KEY="owk_xxx"
@@ -203,124 +177,261 @@ curl -H "X-API-Key: $KEY" "http://127.0.0.1:5100/api/nodes/search?q=deploy"
 curl -H "X-API-Key: $KEY" "http://127.0.0.1:5100/api/nodes/semantic-search?q=deploy&limit=5"
 ```
 
-The built-in **API Docs** (account menu → API Docs) shows parameters, fields, status codes and curl / Python / Java samples in tabs. Its single source of truth is `web/static/api-docs.json` (bilingual).
-
-Main endpoint groups (the built-in docs are authoritative):
-
-| Group | Prefix | Description |
-|---|---|---|
-| Auth | `/api/auth` | Login / logout / password change / profile / own API key; public registration is off by default |
-| Documents | `/api` | Node CRUD, tree / flat list, move / batch move, rename, share, grant, transfer, import, images, search, index events |
-| Admin | `/api/admin` | User list / create / edit / reset password / approve / deactivate (admin only) |
-| Pages & static | `/`, `/images/<file>`, `/static/...` | SPA entry, authenticated images, static assets |
-
 ### Internationalization
 
-- English is the default; both the login page and top bar offer a 中 | EN switch persisted in the browser (localStorage + cookie) and applied to frontend and backend.
-- The backend keys its English dictionary by the Chinese source string and translates at the JSON boundary; add new Chinese messages to `EN` / `PATTERNS` in `services/i18n.py`.
-- Check consistency before committing:
+- English is the default; the login page and top bar have a 中 | EN pill persisted in `localStorage` + the `ops-wiki-lang` cookie.
+- Frontend static copy uses `data-i18n*` / `I18n.t()`; the backend keys its English dictionary by the Chinese source string and translates `error` / `message` at the custom JSON Provider, with `t()` templates for share emails.
+- Verification: `./run.sh python scripts/check_i18n.py` (JS leftover Chinese, HTML keys, en/zh parity, backend message coverage, template-string misuse).
 
-```bash
-./run.sh python scripts/check_i18n.py
-```
-
-### User / API key CLI
+### CLI scripts
 
 ```bash
 ./run.sh python scripts/manage_users.py list
 ./run.sh python scripts/manage_users.py create --email user@example.com --nickname Name [--admin]
-./run.sh python scripts/manage_users.py passwd --email user@example.com
-# while the bootstrapped admin has no email: --email admin
+./run.sh python scripts/manage_users.py passwd --email user@example.com   # use --email admin for an unbound admin
 
 ./run.sh python scripts/manage_api_key.py create --user user@example.com --name ai-coach [--days 365]
 ./run.sh python scripts/manage_api_key.py list [--user user@example.com]
 ./run.sh python scripts/manage_api_key.py revoke <key_id>
+
+./run.sh python scripts/check_i18n.py
+./run.sh python scripts/build_vectors.py --rebuild
+./run.sh python scripts/download_model.py
+./run.sh python scripts/init_security_env.py --force          # rotate SECRET_KEY
 ```
 
-> The plaintext key is printed once at creation; if lost, revoke it or regenerate from the UI.
+---
+
+## Current code structure
+
+### Directory overview
+
+```text
+ops-wiki/
+├── run.sh                          # one-shot init / start / stop / status / model / python
+├── wsgi.py                         # WSGI entry (gunicorn wsgi:app)
+├── .env.example                    # the single user config template (copied to .env on first run)
+├── requirements.txt                # Linux / Windows deps (CPU PyTorch, --extra-index-url)
+├── requirements-mac-arm.txt        # macOS Apple Silicon deps
+├── README.md / README.en.md
+├── AGENTS.md / LICENSE
+├── scripts/
+│   ├── init_security_env.py        # create / complete .env (SECRET_KEY); stdlib only
+│   ├── download_model.py           # download embedding model to config dir, verify 1024-d
+│   ├── build_vectors.py            # full / incremental / single-node vector rebuild
+│   ├── manage_users.py             # list / create / reset-password CLI
+│   ├── manage_api_key.py           # create / list / revoke API keys CLI
+│   └── check_i18n.py               # Chinese/English consistency check
+├── src/ops_wiki/
+│   ├── __init__.py
+│   ├── core/
+│   │   ├── app.py                  # create_app: CSP, routes, auth/guards, extensions, schema + bootstrap
+│   │   ├── config.py               # .env loading, path resolution, all Config defaults
+│   │   └── extensions.py           # SQLAlchemy(db), Flask-Login(login_manager) instances
+│   ├── models/
+│   │   ├── __init__.py             # exports User / Node / NodePermission / ApiKey
+│   │   └── models.py               # SQLAlchemy models for the four business tables
+│   ├── routes/
+│   │   ├── auth.py                 # /api/auth: login, register, password, profile, own API key
+│   │   ├── admin.py                # /api/admin: user management
+│   │   └── views.py                # /api: nodes, search, import, share, transfer, images, image job
+│   └── services/
+│       ├── api_key.py              # key generation / extraction / verification, default key + rotation
+│       ├── crypto.py               # RSA-2048 keys + AES-256-GCM / RSA-OAEP hybrid encryption
+│       ├── users.py                # provision_user, DEFAULT_PASSWORD, email validation
+│       ├── security.py             # sliding-window limiter, client IP, same-origin, password policy
+│       ├── decorators.py           # @admin_required
+│       ├── email_utils.py          # SMTP notifications (log fallback)
+│       ├── i18n.py                 # Chinese msgid → English map, patterns, JSON Provider
+│       ├── embedding.py            # local Transformer embedding: lazy singleton, BGE/Qwen pooling + instructions
+│       ├── chunker.py              # title-prefixed, overlapping paragraph chunking
+│       ├── vector_store.py         # sqlite-vec schema, serialisation, KNN search (web / API SQL)
+│       ├── indexer.py              # single-article index: decrypt → chunk → encode → store
+│       ├── index_queue.py          # async rebuild after save: worker thread, dedupe queue, polled events
+│       ├── remote_images.py        # remote image download / SSRF guard / Markdown rewrite
+│       └── image_jobs.py           # library-wide remote-image job and status
+└── web/
+    ├── templates/index.html        # SPA shell: login, tree, editor, dialogs, script tags
+    └── static/
+        ├── api-docs.json           # single source for built-in read-only API docs (bilingual, 6 groups)
+        ├── css/style.css           # Ink & Paper tokens and all styles
+        ├── js/
+        │   ├── i18n.js             # zh/en dictionaries, apply(), language switch + subscriptions
+        │   ├── auth.js             # login/register, bootstrap hint, forced change, profile, API key, account menu
+        │   ├── editor.js           # block model, Vditor IR editing, read-only rendering, lock, save/autosave
+        │   ├── tree.js             # tree render, accordion, context menu, drag/batch move, search, import helpers
+        │   ├── semantic.js         # semantic mode switch, DOM-safe rendering, index-event toast polling
+        │   ├── images.js           # "Fix images" background job trigger and progress resume
+        │   ├── api_docs.js         # API docs tab renderer and sample builder (no hard-coded copy)
+        │   ├── app.js              # App controller (Ctrl+S, dialogs) + AdminPanel user management
+        │   └── marked.min.js       # local Markdown parser (vendor)
+        └── vendor/                 # local dependencies, offline, no CDN
+            ├── vditor/dist/        # Vditor 3.10.8 (unused lazy modules trimmed; 3 CSP hash files)
+            ├── mermaid.min.js      # Mermaid diagrams
+            ├── katex.min.js / katex.min.css
+            ├── purify.min.js       # DOMPurify
+            └── fonts/              # KaTeX fonts
+```
+
+### Startup flow (`run.sh` → `core/app.py`)
+
+1. `run.sh` loads `.env` → runs `scripts/init_security_env.py` to complete / generate the secret → resolves the interpreter (`PYTHON_BIN` > conda `wiki` > `.venv`) and installs dependencies when missing.
+2. Starts `gunicorn -w 1 -k gthread --threads 8 wsgi:app` (one worker shares the resident embedding model and in-memory events); `wait_for_app` polls `/api/health`.
+3. `wsgi.py` configures logging and calls `create_app()`:
+   - loads `Config`, optionally wraps `ProxyFix` (`OPS_WIKI_TRUST_PROXY`)
+   - registers `/api/health`, `/robots.txt`, 413 handler, `I18nJSONProvider`, login-protected `/images/<filename>` (sandbox CSP for SVG)
+   - initialises `db` / `login_manager`, attaches `user_loader` and the API-key `request_loader`
+   - registers blueprints: `auth_bp(/api/auth)`, `views_bp(/api)`, `admin_bp(/api/admin)`
+   - in app context: `db.create_all()` → `_migrate_schema()` → `_bootstrap_admin()` → `_init_vector_schema()` (all idempotent)
+   - when `EMBED_WARMUP=true`, preloads the model in a background thread; logs and skips if unavailable
+4. A SQLite connect event runs `PRAGMA foreign_keys=ON` and loads the `sqlite-vec` extension on every connection.
+
+### Request security pipeline (`before_request` / `after_request`)
+
+Global guards run in this order:
+
+1. `_enforce_api_key_read_only`: resolve identity; if `g.auth_via_api_key` and the method is not GET/HEAD/OPTIONS → 403.
+2. `_enforce_initial_password_change`: a `must_change_password` session may only call `auth.change_password` / `auth.logout` / `auth.login`; other writes return 403.
+3. `_enforce_same_origin`: unsafe methods check `Origin` / `Referer` against the host (+ `OPS_WIKI_ALLOWED_ORIGINS`); non-browser clients without either header pass and are handled by login / key auth.
+4. `_add_security_headers`: CSP (`script-src 'self'` + 3 Vditor hashes), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `X-Robots-Tag`; optional HSTS; `no-store` on `/`, `/api/*`, `/images/*`.
+
+### Database schema
+
+Business tables (`models/models.py`):
+
+| Table | Key fields | Notes |
+|---|---|---|
+| `user` | `id`, `email`(unique), `password_hash`, `nickname`, `is_active`, `is_admin`, `must_change_password`, `last_login_at`, `rsa_public_key`, `rsa_private_key`, `created_at` | The bootstrap admin is the only account allowed `email=''` |
+| `node` | `id`, `parent_id`(self FK), `title`, `content`, `type`(`document`/`article`), `owner_id`, `encrypted_key`, `is_locked`, `lock_password_hash`, `api_hidden`, `sort_order`, `created_at`, `updated_at` | Unique `(parent_id,title)`; article content is hybrid-encrypted |
+| `node_permission` | `id`, `node_id`, `grantor_id`, `grantee_id`, `is_active`, `created_at` | Grant / revoke record; unique `(node_id,grantee_id)` |
+| `api_key` | `id`, `user_id`, `name`, `key_hash`(sha256), `key_prefix`, `is_active`, `created_at`, `last_used_at`, `expires_at` | Hash + prefix only; `last_used_at` refreshed at most every 60s |
+
+Vector tables (`services/vector_store.py`, same database):
+
+| Table | Description |
+|---|---|
+| `node_chunk` | Chunk metadata (`node_id`, `chunk_index`, `title`, `text`, `token_count`) |
+| `vec_node_chunk` | `vec0` virtual table of 1024-d float vectors, `rowid = node_chunk.id` |
+| `vec_index_state` | Per-node content fingerprint `source_hash`, chunk count, model tag |
+| `vec_meta` | Index metadata: model, dimension, build time |
+
+Legacy databases are backfilled column by column in `app.py::_migrate_schema()` (`node.is_locked` / `lock_password_hash` / `api_hidden`, `user.must_change_password` / `last_login_at`).
+
+### Backend routes
+
+Auth `/api/auth` (`routes/auth.py`):
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/config` | Login-page config (registration flag; bootstrap hint only while the bootstrapped admin never logged in) |
+| POST | `/register` | Public registration (403 by default; empty DB requires setup token) |
+| POST | `/login` | Email or `admin` alias + password |
+| POST | `/logout` | Clear session and cookie |
+| GET | `/me` | Current user |
+| POST | `/change-password` | Verify current password, policy and rate limit; clears `must_change_password` |
+| PUT | `/profile` | Update own nickname |
+| GET | `/api-key` | Own default key metadata (no plaintext) |
+| POST | `/api-key/regenerate` | Rotate default key; plaintext returned once (5/hour) |
+
+Documents `/api` (`routes/views.py`):
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/nodes` | Create a node (only under own parent) |
+| GET | `/nodes` | Tree or `?flat=true` list (fills in granted ancestor chain; API filters protected subtrees) |
+| GET / PUT / DELETE | `/nodes/<id>` | Detail (locked articles omit plaintext) / update (encryption, lock, protection) / delete (refuses foreign descendants; direct children move up) |
+| POST | `/nodes/<id>/unlock` | Verify lock password, return plaintext for this response only (limit 10/10min) |
+| PUT | `/nodes/<id>/move` | Move one node (cycle check, own parent only) |
+| POST | `/nodes/batch-move` | Batch move selected nodes (dedupe ancestors, duplicate-title precheck, cycle check) |
+| PUT | `/nodes/<id>/rename` | Rename and queue re-index |
+| GET | `/nodes/search` | Title search (API excludes protected subtrees and locked articles) |
+| GET | `/nodes/semantic-search` | Semantic search (limit 30/min; permission-filtered) |
+| GET | `/nodes/index-events` | Poll vector rebuild events (`?after=<seq>`) |
+| POST | `/nodes/<id>/share` | Share with an active user + email notification |
+| DELETE | `/nodes/<id>/share/<grantee_id>` | Revoke share |
+| POST | `/nodes/batch-authorize` | Bulk grant / revoke (supports `recursive`) |
+| POST | `/nodes/<id>/transfer` | Transfer ownership (re-encrypts ciphertext; supports `recursive`) |
+| POST | `/nodes/import/batch` | JSON batch import |
+| POST | `/nodes/import/file` | Generic file import (routed by extension) |
+| POST | `/nodes/<parent_id>/import` | Markdown / text import |
+| POST | `/nodes/<parent_id>/import-word` | Word import (.docx direct, .doc via LibreOffice) |
+| POST | `/nodes/<parent_id>/import-excel` | Excel import (multi-sheet → tables) |
+| POST | `/images/upload` | Image upload (magic-byte check, random filename) |
+| POST | `/images/localize-external` | Start library-wide remote-image localisation job |
+| GET | `/images/localize-external/status` | Query job progress |
+| GET | `/users` | Active users available for sharing (excluding self) |
+
+Admin `/api/admin` (`routes/admin.py`, all `@admin_required`):
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/users` | User list (no password / key material; only `has_api_key`) |
+| POST | `/users` | Create user (email required + unique, initial password, forced change, key provisioned) |
+| PUT | `/users/<id>` | Edit nickname / email / admin role (email cannot be cleared; role guards) |
+| POST | `/users/<id>/reset-password` | Reset to initial password (cannot reset self) |
+| POST | `/users/<id>/approve` | Approve / activate |
+| POST | `/users/<id>/deactivate` | Deactivate (cannot deactivate self; session + key die immediately) |
+
+Other (`core/app.py`, `routes/views.py`): `GET /api/health`, `GET /robots.txt`, `GET /` (SPA), `GET /images/<filename>` (login required), `/static/...` (Flask static dir).
+
+### Frontend modules (`web/static/js/`)
+
+- `i18n.js`: Chinese/English dictionaries (286 keys each), `apply()`, language switch + subscriptions; scans `data-i18n*` attributes on init.
+- `auth.js`: `Auth` — login / register (reused dialog, including `admin-create` mode), bootstrap hint, forced password change, profile, API key display and rotation, account dropdown, re-render on language switch.
+- `editor.js`: `WikiEditor` — block model (split on blank lines), Markdown pipeline (marked + KaTeX extension + DOMPurify + Mermaid), owner Vditor IR lazy mount, read-only block rendering, table cell editing, paste, title, lock, image upload hook, highlighting, 60s autosave and status indicator.
+- `tree.js`: `Tree` — tree rendering and accordion, context menu, drag + multi-select batch move, edge auto-scroll, search, document-protection toggle, batch import helpers.
+- `semantic.js`: `SemanticSearch` — sidebar mode switch, DOM-safe rendering, semantic queries, index-event toast polling.
+- `images.js`: `ImageFix` — trigger the "Fix images" background job, poll progress and resume after reload.
+- `api_docs.js`: `ApiDocs` — load `/static/api-docs.json` and render tabs, parameter tables, samples and copy buttons.
+- `app.js`: `App` controller (Ctrl+S, dialog events) and `AdminPanel` user management UI.
+- `marked.min.js`: local Markdown parser.
 
 ---
 
 ## Engineering highlights
 
-### 1. Content encryption and permission model
+### 1. Encryption and permission model
 
-- Article bodies are encrypted with a random AES-256-GCM key, which is then wrapped with the owner's RSA-2048 public key (RSA-OAEP-SHA256); a stolen database file stays unreadable.
-- Sharing / transfer rewraps the key with the new owner's public key; every user has an independent RSA key pair, private keys stay server-side.
-- Locked articles require the password on every open (no cross-request unlock) and are excluded from the semantic index and API; document protection excludes whole subtrees by walking the **full ancestor chain** for API requests.
-- Permission filtering covers lists, detail, title search, semantic search, move / import / delete; nodes can never be attached under another user's tree.
+- `services/crypto.py`: random AES-256-GCM key encrypts content, RSA-2048 OAEP-SHA256 wraps the AES key; articles are encrypted automatically, documents stay plaintext; share / transfer rewraps the key.
+- Locked articles: password stored as a werkzeug hash; every open requires unlocking (no cross-request unlock); the indexer skips locked articles and API detail returns 403 / search excludes them.
+- Document protection: `_in_api_hidden_subtree()` walks the full ancestor chain; list filtering, detail 403, title / semantic search exclusion; web sessions unaffected.
+- Data permissions: create / move / batch import / transfer / delete verify ownership; deleting a node with foreign descendants is refused; granted nodes include their ancestor chain in the tree.
 
-### 2. Security baseline (on by default and enforced in code)
+### 2. Security baseline
 
-- API keys store only a sha256 hash + prefix; a `before_request` guard enforces read-only globally rather than relying on individual routes.
-- Initial-password accounts are blocked from writes at the backend: only change-password / logout / re-login pass, so forced changes do not rely on the frontend dialog.
-- Login: IP 20 / 5 min + account 10 / 15 min rate limits; unknown accounts still run a dummy scrypt to reduce timing enumeration; optional TOTP.
-- Every non-GET request checks same-origin `Origin` / `Referer`; uploads are verified by magic bytes and capped at 20MB; request body limit 64MB.
-- Security headers: CSP `script-src 'self'` plus sha256 hashes for 3 Vditor vendor files; `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `X-Robots-Tag`; direct `/images/*.svg` visits get a sandbox CSP.
-- XSS defense: the read path runs `marked → KaTeX → DOMPurify` and fails closed when DOMPurify is missing; Mermaid uses `securityLevel: 'antiscript'` and the SVG is sanitised by DOMPurify again.
-- Remote-image fetching guards against SSRF (http/https only, private / loopback / link-local addresses rejected, per-hop redirect checks) with time and size budgets.
-- `SECRET_KEY` never lives in source or Git; `.env` has mode 600.
+- Read-only API keys: global `before_request` guard + `services/api_key.py` storing only sha256 hashes; no key details leak on failure or match.
+- Account lifecycle: single `provision_user()` path; backend initial-password write block; dual login rate limits + dummy scrypt; immediate invalidation on deactivation.
+- Request hardening: same-origin Origin / Referer check; CSP + security headers; upload size / magic-byte checks; 64MB body limit; sandbox CSP on direct SVG visits.
+- Content safety: read path DOMPurify (fails closed when missing); Mermaid `antiscript` + DOMPurify on SVG; SSRF guard for remote images (public DNS addresses only, per-hop redirect checks, size / time budgets).
+- Secret handling: `SECRET_KEY` comes only from `.env` / environment; `.env` is mode 600 and git-ignored; no fallback secret in source.
 
-### 3. Dual editor pipeline (Vditor IR + block read-only rendering)
+### 3. Dual editor pipeline
 
-- The editing surface uses a locally vendored **Vditor 3.10.8 (MIT)** in IR mode under `web/static/vendor/vditor/` — **no CDN**; lazy-loaded so the login page and read-only views never load it.
-- The read-only surface keeps the in-house block pipeline: each block is parsed / sanitised / rendered on its own, and a broken block shows only a local error plus raw Markdown instead of breaking the page.
-- Markdown remains the only storage format (hidden `#markdown-editor` source cache); `getValue()` syncs back through a 600ms debounce, keeping the save / autosave / lock / share pipelines unchanged.
-- Image upload plugs into Vditor's `upload.handler` and returns `{msg, code:0, data:{errFiles, succMap}}`, still using the app's auth and magic-byte validation.
-- Recompute and replace the CSP hashes after upgrading Vditor (see below).
+- Editing surface (owners): vendored Vditor 3.10.8 IR (`web/static/vendor/vditor`, no CDN), lazy-loaded; `getValue()` is the single source, synced back to the hidden `#markdown-editor` after a 600ms debounce; pending content is cached until the `after` callback.
+- Read-only surface (non-owners): per-block `marked → KaTeX → DOMPurify → Mermaid`; a broken block degrades to `.block-error` only, never re-rendering the whole page.
+- CSP only whitelists sha256 hashes for `icons/ant.js`, `i18n/zh_CN.js`, `i18n/en_US.js`; no `unsafe-inline` / `eval`; recompute after upgrading Vditor (see below).
+- Image upload returns exactly `{msg, code:0, data:{errFiles, succMap}}`; pasted Markdown is rendered into blocks, `Ctrl/⌘+Shift+V` keeps the source.
 
 ### 4. Local semantic search and async indexing
 
-- The `sqlite-vec` virtual table lives in the same database; vectors are 1024-d and L2-normalised, with an enlarged KNN candidate pool deduplicated per node.
-- Supports BGE (bert family: right padding + `[CLS]` pooling + Chinese retrieval instruction) and Qwen3 (left padding + last-token pooling + English retrieval instruction), chosen at runtime from `config.json`'s `model_type`.
-- Chunks start with `# title`, accumulate blank-line paragraphs greedily with 15% overlap, and use a content fingerprint (title + plaintext SHA-256) for incremental updates.
-- Rebuilds after save run through a background thread + deduplicating queue + in-process events; the page polls `index-events` for toasts and requests never block; gunicorn runs a single worker to share the model and event memory.
-- Graceful degradation without a model / dependencies: search returns 503 and indexing skips quietly, leaving editing and everything else untouched.
+- `services/embedding.py`: process-wide lazy singleton; switches by `config.json.model_type` between BERT family (BGE: right padding + `[CLS]` pooling + Chinese instruction) and Qwen family (left padding + last-token pooling + English instruction); CPU / CUDA and fp32 / bf16 / fp16.
+- `services/chunker.py`: every chunk starts with the article title, paragraphs accumulate greedily with 15% overlap, oversized paragraphs are hard-split.
+- `services/vector_store.py`: two static SQL statements (web excludes locked only; API additionally excludes `api_hidden`), candidate pool `max(limit*40, 200)`, nearest chunk per node.
+- `services/index_queue.py`: background daemon thread + dedupe queue + in-process deque events (maxlen 500); `index-events` polling drives toasts; gunicorn pins one worker to share state.
+- Graceful degradation when the model or dependencies are missing: `embedding_available()` makes indexing return `skipped` and search return 503 without noisy tracebacks.
 
-### 5. Account lifecycle and read-only API design
+### 5. Account lifecycle and built-in API docs
 
-- Account creation always goes through `services/users.py::provision_user()`: password hash, RSA key pair, initial-password flag and default API key in one place.
-- Default key plaintext is never echoed; rotation is rate-limited and the old key dies immediately; admin user lists only expose a `has_api_key` boolean.
-- API docs are driven by the single `web/static/api-docs.json` source, rendered in tabs and refreshed on language change; docs only list read-only endpoints.
-- Old databases get missing columns and keys on startup (`_migrate_schema`, `_bootstrap_admin`, `_init_vector_schema` are all idempotent).
+- `provision_user()` is the single account-creation path (password hash, RSA keys, initial-password flag, default key); bootstrap admin empty-email sentinel and `admin` alias.
+- Default keys never store plaintext; `GET /api/auth/api-key` returns metadata only; admin lists only expose `has_api_key`; rotation is rate-limited and kills the old key immediately.
+- API docs are driven by `api-docs.json` with `api_docs.js` only rendering; docs stay in sync with endpoints; sample keys are always placeholders.
 
 ### 6. Imports, remote images and frontend experience
 
-- Word import preserves paragraph / image / link order; `.doc` locates LibreOffice automatically (including the default macOS path); Excel sheets become tables; imported content is encrypted and queued for indexing.
-- Remote-image localisation downloads concurrently with deduplication, leaves code blocks and inline code untouched, rewrites reference-style image definitions only when used, and keeps failed URLs; the bulk job runs in the background with progress polling.
-- The frontend uses no framework and no build step; Ink & Paper design tokens are centralised; the top bar keeps only the language pill and account dropdown; all copy goes through i18n and `check_i18n.py` verifies frontend/backend coverage.
-- The backend is layered as `core / models / routes / services`; config, data, logs and secrets are all external and git-ignored.
-
----
-
-## Project layout
-
-```text
-ops-wiki/
-├── run.sh                     # one-shot setup + start / stop / status / model download
-├── .env.example               # the single config template (copy to .env and edit)
-├── requirements.txt           # Linux / Windows dependencies (CPU PyTorch)
-├── requirements-mac-arm.txt   # macOS Apple Silicon dependencies
-├── wsgi.py                    # WSGI entry point
-├── scripts/
-│   ├── init_security_env.py   # generate / complete .env and optional TOTP
-│   ├── download_model.py      # download the embedding model
-│   ├── build_vectors.py       # bulk / rebuild vector index
-│   ├── manage_users.py        # user management CLI
-│   ├── manage_api_key.py      # API key management CLI
-│   └── check_i18n.py          # Chinese/English consistency check
-├── src/ops_wiki/
-│   ├── core/                  # app factory, config, extensions
-│   ├── models/                # User / Node / NodePermission / ApiKey
-│   ├── routes/                # auth / views / admin blueprints
-│   └── services/              # crypto, accounts, security, retrieval, index, images, i18n
-└── web/
-    ├── templates/index.html   # single-page app entry
-    └── static/
-        ├── css/style.css      # Ink & Paper styles and design tokens
-        ├── js/                # vanilla JS modules (no build)
-        └── vendor/            # vendored Vditor / Mermaid / KaTeX / DOMPurify
-```
+- Word parsing (`python-docx`) preserves paragraph / image / link order; `.doc` probes `soffice` / `libreoffice` / the macOS default path; Excel (`openpyxl`) converts every sheet to a table.
+- Remote images: code fences and inline code are masked out; reference-style image definitions are rewritten only when used; concurrent downloads with timeout budget; background job (`image_jobs.py`) is per-user and commits node by node.
+- Front end has no framework / build step; Ink & Paper tokens centralised in `style.css`; top bar keeps only the language pill + account dropdown; all interactive copy goes through i18n; `app.js` / `tree.js` etc. are IIFE namespaces.
+- Portable runtime: config, data, logs and secrets all external; `run.sh` bootstraps env and dependencies; SQLite WAL supports concurrent reads and the single-process model fits personal / small-team deployment.
 
 ---
 
@@ -328,19 +439,17 @@ ops-wiki/
 
 ### Backup
 
-Back up `data/` (`db/wiki.sqlite` plus WAL files, `imgs/`) and `.env`. The database stores RSA private keys and encrypted content, so restrict access. Copying while the service is stopped is safest (or use SQLite's online backup).
+Back up `.env`, the data under `OPS_WIKI_DATA_DIR` (`db/wiki.sqlite`, WAL companions, `imgs/`) and the model directory in `OPS_WIKI_EMBED_MODEL` (if downloaded). The database contains RSA private keys and ciphertext; restrict access. Copying while stopped is safest, or use SQLite's online backup.
 
 ### Reset the admin password
 
 ```bash
-./run.sh python scripts/manage_users.py passwd --email admin
+./run.sh python scripts/manage_users.py passwd --email admin   # while no email is bound
 ```
 
 The next login still requires a forced password change.
 
 ### Update CSP hashes after upgrading Vditor
-
-Vditor injects its icon pack and language bundles inline, so the CSP allows only the sha256 hashes of these three pinned files. After upgrading, recompute and replace `_APP_CSP` in `src/ops_wiki/core/app.py` (never switch to `unsafe-inline` / `eval`):
 
 ```bash
 cd web/static/vendor/vditor/dist/js
@@ -349,14 +458,16 @@ for f in icons/ant.js i18n/zh_CN.js i18n/en_US.js; do
 done
 ```
 
+Replace the values in `src/ops_wiki/core/app.py::_APP_CSP` `script-src` (only these three files; never `unsafe-inline` / `eval`).
+
 ### Public-access recommendations
 
 The app listens on `127.0.0.1` by default, which suits local use. To expose it:
 
-1. Prefer an **HTTPS reverse proxy** (Nginx / Caddy) or a **VPN / private network** (Tailscale / WireGuard) for access control and transport encryption.
-2. Set `OPS_WIKI_COOKIE_SECURE=1` in `.env` and keep public registration off (`OPS_WIKI_ALLOW_REGISTRATION=0`).
-3. Use a long, unique password; enable TOTP if possible; set `OPS_WIKI_HSTS=1` and `OPS_WIKI_ALLOWED_ORIGINS` as needed.
-4. Keep `OPS_WIKI_TRUST_PROXY=1` behind a reverse proxy and make sure only the trusted proxy can reach the app port.
+1. Prefer an HTTPS reverse proxy (Nginx / Caddy) or a VPN / private network (Tailscale / WireGuard).
+2. Set `OPS_WIKI_COOKIE_SECURE=1` in `.env` and keep `OPS_WIKI_ALLOW_REGISTRATION=0`.
+3. Use a long, unique password; set `OPS_WIKI_HSTS=1` and `OPS_WIKI_ALLOWED_ORIGINS` as needed.
+4. Keep `OPS_WIKI_TRUST_PROXY=1` behind a reverse proxy and ensure only the trusted proxy can reach the app port.
 
 ## License
 

@@ -198,11 +198,6 @@
         <div class="form-field">
           <input type="password" id="login-password" data-i18n-placeholder="auth.password" placeholder="Password" required />
         </div>
-        <div class="form-field" id="login-totp-field" style="display:none">
-          <input type="text" id="login-totp" inputmode="numeric" autocomplete="one-time-code"
-                 maxlength="6" pattern="[0-9]*" data-i18n-placeholder="auth.totp"
-                 placeholder="6-digit code" />
-        </div>
         <button type="submit" class="btn btn-primary btn-full" data-i18n="auth.login">Log in</button>
         <p class="auth-error" id="login-error"></p>
         <p class="auth-switch" id="register-switch"><span data-i18n="auth.noAccount">No account?</span> <a href="#" id="show-register" data-i18n="auth.signUp">Sign up</a></p>
