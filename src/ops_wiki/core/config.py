@@ -3,9 +3,9 @@
 Application configuration: secret key, database, mail, image directory and
 semantic-search options.
 
-数据资产（数据库、图片）统一存放在用户个人目录，不随代码仓库提交。
-Data assets (database, images) live in the user's personal directory and are
-never committed to the repository.
+所有可调项集中从项目根目录的 .env 读取，代码里不再写死个人路径。
+Every tunable lives in the project-root .env file; no personal paths are
+hard-coded in the source.
 '''
 import os
 from datetime import timedelta
@@ -13,6 +13,17 @@ from datetime import timedelta
 # 项目根目录（本文件位于 src/ops_wiki/core/，向上三级即项目根）
 # Project root (this file sits at src/ops_wiki/core/, so go up three levels)
 _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+
+
+# 把 .env 中的相对路径按项目根目录解析；绝对路径与 ~ 原样展开
+# Resolve relative paths from .env against the project root; keep absolute paths and expand ~
+def _resolve_path(value: str) -> str:
+    value = os.path.expanduser((value or '').strip())
+    if not value:
+        return ''
+    if os.path.isabs(value):
+        return os.path.normpath(value)
+    return os.path.normpath(os.path.join(_PROJECT_ROOT, value))
 
 
 # 读取项目 .env（不依赖 python-dotenv；可用 OPS_WIKI_ENV_FILE 指向测试配置）
@@ -40,9 +51,10 @@ def _load_env_file(path):
 
 _load_env_file(os.environ.get('OPS_WIKI_ENV_FILE', os.path.join(_PROJECT_ROOT, '.env')))
 
-# 个人数据资产根目录（不进 git，避免私人数据上传到第三方代码仓库）
-# Personal asset root (outside git, so private data is never pushed to a remote)
-_ASSET_ROOT = "/home/ubuntu/prod/data/ops-wiki/"
+# 数据资产根目录：由 .env 的 OPS_WIKI_DATA_DIR 决定，默认项目内 ./data
+# （已加入 .gitignore，数据库、图片、模型都不会随代码提交）
+# Asset root from OPS_WIKI_DATA_DIR (default: ./data inside the project, git-ignored)
+_ASSET_ROOT = _resolve_path(os.environ.get('OPS_WIKI_DATA_DIR') or 'data')
 # 数据库目录与文件完整路径（语义检索脚本与 Web 共用同一份）
 # Database directory and full file path, shared by the web app and the scripts
 _DB_DIR = os.path.join(_ASSET_ROOT, 'db')
@@ -53,6 +65,15 @@ _IMAGES_DIR = os.path.join(_ASSET_ROOT, 'imgs')
 os.makedirs(_DB_DIR, exist_ok=True)
 os.makedirs(_IMAGES_DIR, exist_ok=True)
 
+# 用户显式指定了 embedding 模型目录时按其解析，否则放在数据目录下
+# Use an explicit embedding model directory when given; otherwise keep it under the data dir
+_EMBED_MODEL_ENV = os.environ.get('OPS_WIKI_EMBED_MODEL', '').strip()
+_EMBED_MODEL_PATH = (
+    _resolve_path(_EMBED_MODEL_ENV)
+    if _EMBED_MODEL_ENV
+    else os.path.join(_ASSET_ROOT, 'models', 'embedding')
+)
+
 
 class Config:
     # 会话签名密钥：必须由 .env / 环境变量提供，源码不再保留固定兜底值
@@ -60,11 +81,12 @@ class Config:
     SECRET_KEY = os.environ.get('OPS_WIKI_SECRET_KEY', '').strip()
     if not SECRET_KEY:
         raise RuntimeError(
-            'OPS_WIKI_SECRET_KEY is not set; run scripts/init_security_env.py first'
+            'OPS_WIKI_SECRET_KEY is not set; run ./run.sh setup '
+            '(or python scripts/init_security_env.py) first'
         )
 
-    # 会话 Cookie：HTTPS 隧道下强制 Secure；HttpOnly + SameSite 防脚本/跨站读取
-    # Session cookie: Secure behind the HTTPS tunnel, HttpOnly and SameSite=Lax
+    # 会话 Cookie：HTTPS 部署下强制 Secure；HttpOnly + SameSite 防脚本/跨站读取
+    # Session cookie: Secure behind HTTPS, HttpOnly and SameSite=Lax
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SECURE = os.environ.get('OPS_WIKI_COOKIE_SECURE', '1') == '1'
     SESSION_COOKIE_SAMESITE = 'Lax'
@@ -114,12 +136,12 @@ class Config:
 
     # ---- 语义检索（sqlite-vec + 本地 embedding，BGE / Qwen3 均可）----
     # ---- Semantic search (sqlite-vec + local embedding, BGE or Qwen3) ----
-    # 本地 embedding 模型目录
-    # Local embedding model directory
-    EMBED_MODEL_PATH = os.environ.get(
-        'OPS_WIKI_EMBED_MODEL',
-        os.path.expanduser('~/Documents/modelscope/qwen/embedding'),
-    )
+    # 本地 embedding 模型目录（OPS_WIKI_EMBED_MODEL 为空时使用 <DATA_DIR>/models/embedding）
+    # Local embedding model directory (defaults to <DATA_DIR>/models/embedding)
+    EMBED_MODEL_PATH = _EMBED_MODEL_PATH
+    # 自动下载模型时使用的仓库名（scripts/download_model.py）
+    # Repository used by scripts/download_model.py when fetching the model
+    EMBED_REPO = os.environ.get('OPS_WIKI_EMBED_REPO', 'Qwen/Qwen3-Embedding-0.6B').strip()
     # 推理设备：本机固定 CPU（无显卡）；笔记本副本可设 OPS_WIKI_EMBED_DEVICE=gpu
     # 走 CUDA；gpu/auto 映射 CUDA，不可用时自动回退 CPU
     # Inference device: CPU on this host (no GPU); the laptop copy can set
@@ -147,3 +169,11 @@ class Config:
     # 单个分块的 token 上限，超出部分截断
     # Hard token cap per chunk; anything longer is truncated
     EMBED_MAX_TOKENS = 512
+
+    # ---- 邮件通知（可选；全部留空时只写日志）----
+    # ---- Mail notifications (optional; logging only when left empty) ----
+    MAIL_SERVER = os.environ.get('OPS_WIKI_MAIL_SERVER', '').strip()
+    MAIL_PORT = int(os.environ.get('OPS_WIKI_MAIL_PORT', '587'))
+    MAIL_USERNAME = os.environ.get('OPS_WIKI_MAIL_USERNAME', '').strip()
+    MAIL_PASSWORD = os.environ.get('OPS_WIKI_MAIL_PASSWORD', '')
+    MAIL_SENDER = os.environ.get('OPS_WIKI_MAIL_SENDER', 'noreply@ops-wiki.local')

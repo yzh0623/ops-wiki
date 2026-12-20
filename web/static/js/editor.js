@@ -110,7 +110,7 @@ const WikiEditor = (() => {
               if (typeof katex !== 'undefined') {
                 return katex.renderToString(token.text, { displayMode: true, throwOnError: false });
               }
-            } catch (e) { /* 降级为纯文本 */ }
+            } catch (e) { /* 降级为纯文本 / fall back to plain text */ }
             return '<pre class="math-fallback">' + escapeHtmlEditor(token.text) + '</pre>';
           },
         },
@@ -129,7 +129,7 @@ const WikiEditor = (() => {
               if (typeof katex !== 'undefined') {
                 return katex.renderToString(token.text, { displayMode: !!token.display, throwOnError: false });
               }
-            } catch (e) { /* 降级为纯文本 */ }
+            } catch (e) { /* 降级为纯文本 / fall back to plain text */ }
             return (token.display ? '$$' : '$') + escapeHtmlEditor(token.text) + (token.display ? '$$' : '$');
           },
         },
@@ -245,7 +245,7 @@ const WikiEditor = (() => {
   function scheduleMermaidFor(root) {
     if (typeof mermaid === 'undefined' || !root) return;
     if (mermaidTimer) clearTimeout(mermaidTimer);
-    // 轻微防抖，避免连续输入时反复重绘大图
+    // 轻微防抖，避免连续输入时反复重绘大图 / Slight debounce so fast typing does not re-render large diagrams
     mermaidTimer = setTimeout(() => renderMermaidNow(root), 180);
   }
 
@@ -272,7 +272,7 @@ const WikiEditor = (() => {
           htmlLabels: false,
           flowchart: { htmlLabels: false },
         });
-      } catch (e) { /* 忽略初始化错误 */ }
+      } catch (e) { /* 忽略初始化错误 / ignore initialisation errors */ }
       mermaidReady = true;
     }
     const host = getMermaidHost();
@@ -640,8 +640,7 @@ const WikiEditor = (() => {
     markDirty();
   }
 
-  // 光标是否位于围栏代码块内部（``` / ~~~）
-  // Whether the caret sits inside a fenced code block
+  // 光标是否位于围栏代码块内部（``` / ~~~）/ Whether the caret sits inside a fenced code block
   function inFencedCode(text, pos) {
     let fence = '';
     String(text).slice(0, pos).split('\n').forEach((line) => {
@@ -786,7 +785,7 @@ const WikiEditor = (() => {
         }
         return escapeHtmlEditor(raw);
       }
-    } catch (_) { /* 降级为纯文本 */ }
+    } catch (_) { /* 降级为纯文本 / fall back to plain text */ }
     return escapeHtmlEditor(raw);
   }
 
@@ -946,7 +945,7 @@ const WikiEditor = (() => {
   // Paste while not editing: render the clipboard Markdown into blocks at the end
   function onStackPaste(e) {
     if (!canEdit()) return;
-    if (e.target.closest('textarea')) return;  // 编辑框内的粘贴由自身处理
+    if (e.target.closest('textarea')) return;  // 编辑框内的粘贴由自身处理 / paste inside the editor is handled by the textarea itself
     const data = e.clipboardData || window.clipboardData;
     const text = data && data.getData ? data.getData('text/plain') : '';
     if (!text || !text.trim()) return;

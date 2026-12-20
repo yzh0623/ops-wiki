@@ -452,7 +452,7 @@ const Auth = (() => {
       document.getElementById('login-password').value = '';
       document.getElementById('login-totp').value = '';
       updateUI();
-      // Clear UI state on logout
+      // 登出时清理界面状态 / Clear UI state on logout
       document.getElementById('tree-container').innerHTML = '<div class="tree-placeholder" data-i18n="sidebar.empty"></div>';
       I18n.apply(document.getElementById('tree-container'));
       if (typeof WikiEditor !== 'undefined' && WikiEditor.showPlaceholder) {

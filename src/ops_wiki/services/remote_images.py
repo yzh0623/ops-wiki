@@ -121,7 +121,8 @@ CODE_PLACEHOLDER = '\u0000CODE%d\u0000'
 # ─── 工具函数 / Helpers ───
 
 def _clean_url(url: str) -> str:
-    '''去掉尖括号、协议相对前缀与片段，返回可直接请求的 URL。'''
+    '''去掉尖括号、协议相对前缀与片段，返回可直接请求的 URL。
+    Strip angle brackets, protocol-relative prefix and fragment; return a fetchable URL.'''
     url = (url or '').strip()
     if url.startswith('<') and url.endswith('>'):
         url = url[1:-1].strip()
@@ -142,7 +143,8 @@ def _url_without_fragment(url: str) -> str:
 
 
 def _split_code_fences(text: str) -> list[tuple[bool, str]]:
-    '''按围栏代码块切分文本，返回 [(是否代码块, 片段)]。'''
+    '''按围栏代码块切分文本，返回 [(是否代码块, 片段)]。
+    Split text by fenced code blocks, returning [(is_code, chunk)].'''
     lines = text.splitlines(keepends=True)
     chunks: list[tuple[bool, str]] = []
     buf: list[str] = []
@@ -181,7 +183,8 @@ def _split_code_fences(text: str) -> list[tuple[bool, str]]:
 
 
 def _mask_inline_code(text: str) -> tuple[str, list[str]]:
-    '''把行内代码替换成占位符，返回 (掩码文本, 原文片段)。'''
+    '''把行内代码替换成占位符，返回 (掩码文本, 原文片段)。
+    Replace inline code spans with placeholders, returning (masked text, snippets).'''
     codes: list[str] = []
 
     def repl(m: re.Match) -> str:
@@ -203,6 +206,8 @@ def _sniff_image_ext(data: bytes) -> str | None:
     '''
     按魔数识别图片格式，识别不了返回 None。
     SVG 是文本格式，靠开头是否含 <svg 判断。返回的扩展名都在白名单内。
+    Identify the image format from magic bytes, returning None when unknown.
+    SVG is textual and detected by an <svg> tag; every returned extension is allow-listed.
     '''
     if data.startswith(b'\x89PNG\r\n\x1a\n'):
         return '.png'
@@ -222,7 +227,8 @@ def _sniff_image_ext(data: bytes) -> str | None:
 
 
 def _host_is_public(hostname: str) -> bool:
-    '''解析域名，确认所有地址都是公网地址（SSRF 防护）。'''
+    '''解析域名，确认所有地址都是公网地址（SSRF 防护）。
+    Resolve the hostname and verify every address is public (SSRF guard).'''
     if not hostname:
         return False
     try:
@@ -262,6 +268,8 @@ def _fetch_image(url: str) -> tuple[bytes | None, str, str]:
     '''
     下载一张图片，返回 (字节, 扩展名, 失败原因)。
     失败时前两项为 None / ''，失败原因用于统计，不含请求头等敏感信息。
+    Download one image, returning (bytes, extension, failure reason).
+    On failure the first two are None / ''; reasons contain no sensitive headers.
     '''
     current = _clean_url(url)
     if not _is_remote(current):
@@ -337,7 +345,8 @@ def _rewrite_text_chunk(
     text: str,
     mapping: dict[str, str],
 ) -> tuple[str, int, int]:
-    '''把文本片段里的外链图片 URL 换成映射表里的本地地址，返回 (新文本, 总数, 替换数)。'''
+    '''把文本片段里的外链图片 URL 换成映射表里的本地地址，返回 (新文本, 总数, 替换数)。
+    Rewrite remote image URLs to local ones via the mapping, returning (text, total, replaced).'''
     total = 0
     replaced = 0
 
@@ -384,7 +393,8 @@ def _download_all(
     urls: list[str],
     time_budget: float,
 ) -> tuple[dict[str, tuple[bytes, str]], dict[str, str]]:
-    '''并发下载去重后的 URL，返回 ({key: (bytes, ext)}, {key: 失败原因})。'''
+    '''并发下载去重后的 URL，返回 ({key: (bytes, ext)}, {key: 失败原因})。
+    Download de-duplicated URLs concurrently, returning ({key: (bytes, ext)}, failures).'''
     results: dict[str, tuple[bytes, str]] = {}
     failures: dict[str, str] = {}
     if not urls:
@@ -433,6 +443,7 @@ def localize_markdown(
         return markdown, report
 
     # 第一遍：掩掉行内代码，收集所有需要下载的外链
+    # First pass: mask inline code and collect every remote URL to download
     prepared: list[tuple[bool, str, list[str]]] = []
     ref_ids: set[str] = set()
     all_urls: list[str] = []
@@ -517,7 +528,8 @@ def localize_one(
     url: str,
     save_image: Callable[[bytes, str], tuple[str, str]],
 ) -> str | None:
-    '''下载单个外链图片并落盘，成功返回本地访问 URL，失败返回 None。'''
+    '''下载单个外链图片并落盘，成功返回本地访问 URL，失败返回 None。
+    Download and save one remote image; return the local URL or None on failure.'''
     try:
         data, ext, _reason = _fetch_image(url)
         if data is None:

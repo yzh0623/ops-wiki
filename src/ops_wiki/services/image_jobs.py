@@ -57,7 +57,8 @@ def _snapshot(job: dict) -> dict:
 
 
 def get_status(user_id: int) -> dict | None:
-    '''读取某用户当前/最近一次任务状态（无任务返回 None）。'''
+    '''读取某用户当前/最近一次任务状态（无任务返回 None）。
+    Read a user's current or most recent job status (None when there is none).'''
     with _jobs_lock:
         job = _jobs.get(user_id)
         return _snapshot(job) if job else None
@@ -101,7 +102,8 @@ def start(user_id: int, app, save_image) -> tuple[bool, int, dict]:
 
 
 def _run(user_id: int, app, save_image, job: dict) -> None:
-    '''后台主流程：遍历当前用户的文章并逐篇本地化外链图片。'''
+    '''后台主流程：遍历当前用户的文章并逐篇本地化外链图片。
+    Worker loop: walk the user's articles and localise remote images one by one.'''
     try:
         # 后台线程没有请求上下文，必须显式推入应用上下文
         # A worker thread has no request context, so push one explicitly
@@ -159,7 +161,8 @@ def _run(user_id: int, app, save_image, job: dict) -> None:
 
 
 def _localize_node(node: Node, user: User, user_id: int, save_image, job: dict) -> None:
-    '''处理单篇文章；内容有变化才写回并重建向量。'''
+    '''处理单篇文章；内容有变化才写回并重建向量。
+    Process one article; write back and re-index only when the content changed.'''
     plaintext = node.content
     if node.encrypted_key:
         plaintext = decrypt_content(node.content, node.encrypted_key, user.rsa_private_key)

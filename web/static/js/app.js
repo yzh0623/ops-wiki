@@ -1,4 +1,4 @@
-/* Ops Wiki — Main application controller */
+/* Ops Wiki — 主应用控制器 / Main application controller */
 
 const App = (() => {
   function init() {
@@ -25,7 +25,7 @@ const App = (() => {
     return typeof Auth !== 'undefined' ? (Auth.getUser()?.id || null) : null;
   }
 
-  // ─── Batch Auth Dialog ───
+  // ─── 批量授权弹窗 / Batch Auth Dialog ───
 
   async function openBatchAuthDialog(mode) {
     const selectedIds = typeof Tree !== 'undefined' && Tree.getSelectedIds ? Tree.getSelectedIds() : [];
@@ -72,7 +72,7 @@ const App = (() => {
     dialog.dataset.nodeIds = selectedIds.join(',');
   }
 
-  // ─── Transfer Dialog ───
+  // ─── 转让弹窗 / Transfer Dialog ───
 
   async function openTransferDialog() {
     const selectedIds = typeof Tree !== 'undefined' && Tree.getSelectedIds ? Tree.getSelectedIds() : [];
@@ -110,7 +110,7 @@ const App = (() => {
     dialog.dataset.nodeId = selectedIds[0];
   }
 
-  // ─── Dialog Save Handlers ───
+  // ─── 弹窗保存处理 / Dialog Save Handlers ───
 
   async function handleBatchSave() {
     const dialog = document.getElementById('batch-dialog');
@@ -129,7 +129,7 @@ const App = (() => {
     if (res.ok) {
       showToast(mode === 'grant' ? I18n.t('admin.granted') : I18n.t('admin.revoked'), 'success');
       dialog.style.display = 'none';
-      // Refresh current node to update share bar
+      // 刷新当前节点以更新分享栏 / Refresh current node to update share bar
       const activeId = typeof Tree !== 'undefined' ? Tree.getActiveId() : null;
       if (activeId) {
         try {
@@ -172,7 +172,7 @@ const App = (() => {
       showToast(I18n.t('admin.transferSuccess'), 'success');
       dialog.style.display = 'none';
       if (typeof Tree !== 'undefined' && Tree.loadTree) Tree.loadTree();
-      // Refresh current editor — current user is no longer owner
+      // 刷新当前编辑器 — 当前用户已不再是所有者 / Refresh current editor — no longer owner
       const activeId = typeof Tree !== 'undefined' ? Tree.getActiveId() : null;
       if (activeId) {
         try {
@@ -208,7 +208,7 @@ const App = (() => {
     return div.innerHTML;
   }
 
-  // Bind dialog event handlers
+  // 绑定弹窗事件 / Bind dialog event handlers
   function bindDialogs() {
     // CSP 不允许内联 onclick：统一用 data-close 关闭对话框
     // CSP forbids inline onclick: close dialogs through data-close
@@ -234,7 +234,7 @@ const App = (() => {
       renameConfirmBtn.addEventListener('click', handleRenameConfirm);
     }
 
-    // Close dialogs on overlay click
+    // 点击遮罩关闭弹窗 / Close dialogs on overlay click
     ['batch-dialog', 'transfer-dialog', 'rename-dialog'].forEach(id => {
       const el = document.getElementById(id);
       if (el) {
@@ -245,7 +245,7 @@ const App = (() => {
     });
   }
 
-  // Ensure unsaved changes warning on page unload
+  // 页面卸载时提示未保存改动 / Ensure unsaved changes warning on page unload
   window.addEventListener('beforeunload', (e) => {
     if (typeof WikiEditor !== 'undefined' && WikiEditor.isUnsaved()) {
       e.preventDefault();
@@ -253,7 +253,7 @@ const App = (() => {
     }
   });
 
-  // Initialize when DOM is ready
+  // DOM 就绪后初始化 / Initialize when DOM is ready
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
   } else {
@@ -263,7 +263,7 @@ const App = (() => {
   return { saveCurrentNode, openBatchAuthDialog, openTransferDialog };
 })();
 
-/* Ops Wiki — Admin panel (user management) */
+/* Ops Wiki — 管理面板（用户管理）/ Admin panel (user management) */
 const AdminPanel = (() => {
   const OVERLAY = document.getElementById('admin-overlay');
   const USER_LIST = document.getElementById('admin-user-list');

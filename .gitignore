@@ -1,16 +1,4 @@
-.vscode
-.zcode
+
 __pycache__
 .DS_Store
 .env
-.env.*
-!.env.example
-.run/
-*.log
-*.pid
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
-*.pem
-credentials*.json
-cloudflared

@@ -58,7 +58,7 @@ EN = {
     '无权访问此节点': 'You are not allowed to access this node',
     '无权操作此节点': 'You are not allowed to modify this node',
     '无权删除此节点': 'You are not allowed to delete this node',
-    # API Key / API keys
+    # API Key / API 密钥
     'API 密钥仅有只读权限': 'API keys are read-only',
     '该文档已开启文档保护，API 无法读取': 'This document is protected and cannot be read via the API',
     '锁定文章无法通过 API 读取': 'Locked articles cannot be read via the API',

@@ -19,13 +19,13 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 
 | 项 | 约定 |
 |---|---|
-| 运行环境 | **conda `wiki`**（Python 3.12）；启动 `./run.sh start|stop|restart|status` |
+| 运行环境 | Python 3.10–3.12（推荐 3.12；可用 conda `wiki` 或自动 `.venv`）；启动 `./run.sh start|stop|restart|status|setup|model|python` |
 | 后端 | Flask 3 + Flask-SQLAlchemy 3 + Flask-Login |
-| 存储 | SQLite（WAL）：`/home/ubuntu/prod/data/ops-wiki/db/wiki.sqlite`；图片 `/home/ubuntu/prod/data/ops-wiki/imgs/`（`core/config.py::_ASSET_ROOT`） |
-| 语义检索 | sqlite-vec + 本地 Qwen3-Embedding-0.6B（CPU，1024 维），模型在 `~/Documents/modelscope/qwen/embedding` |
+| 存储 | SQLite（WAL）：`<OPS_WIKI_DATA_DIR>/db/wiki.sqlite`；图片 `<OPS_WIKI_DATA_DIR>/imgs/`（当前生产 `OPS_WIKI_DATA_DIR=/home/ubuntu/prod/data/ops-wiki`，默认 `./data`） |
+| 语义检索 | sqlite-vec + 本地 1024 维 embedding（默认 Qwen3-Embedding-0.6B，CPU），模型目录由 `OPS_WIKI_EMBED_MODEL` 指定，默认 `<DATA_DIR>/models/embedding`（`./run.sh model` 下载） |
 | 内容加密 | AES-256-GCM + RSA-2048；article 自动加密；锁定文章排除出检索 |
 | 前端 | 原生 JS（无框架/无构建）；**编辑面 = 本地化 Vditor 3.10.8（IR 富文本，MIT）**；**只读面 = 自研分块渲染**（marked/KaTeX/DOMPurify/Mermaid）；账号下拉 + Ink & Paper 设计令牌 |
-| 端口 | 5100；**监听地址由 `.env` 的 `OPS_WIKI_HOST` 决定，当前生产为 `0.0.0.0:5100`、`OPS_WIKI_TUNNEL=0`——这是用户明确要求的配置（家庭网络直连），禁止改回 `127.0.0.1` 或擅自开/关隧道**。外网暴露的安全边界由云安全组 / 强口令 / 可选 HTTPS 反代承担；如需调整绑定或隧道，先问用户 |
+| 端口 | 5100；监听地址由 `.env` 的 `OPS_WIKI_HOST` 决定，当前生产为 `0.0.0.0:5100`（家庭网络直连，用户明确配置，禁止改回 `127.0.0.1`）。外网暴露的安全边界由云安全组 / 强口令 / 可选 HTTPS 反代承担；如需调整绑定地址，先问用户 |
 
 ---
 
@@ -76,11 +76,11 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 - 新增中文文案必须同步 `services/i18n.py` 的 `EN` 字典，并通过 `python scripts/check_i18n.py`。
 - 新增表用 SQLAlchemy 模型 + `db.create_all()`；旧库补列走 `core/app.py::_migrate_schema()` 模式。
 - 数据文件（`../bak-lite/`）不进 Git；`.env` / 密钥不进 Git。
-- 配置集中在 `core/config.py`；模型路径支持环境变量覆盖。
+- 用户可调配置集中在根目录 `.env`（模板 `.env.example`，首次启动自动生成）；`core/config.py` 只负责读取与默认值；模型路径支持环境变量覆盖。
 
 ### 4.1 公网访问安全基线（2026-11-30 起）
 
-- 运行方式：`run.sh` 默认 gunicorn **单 worker** + gthread 8 线程；监听地址取自 `OPS_WIKI_HOST`（代码默认 `127.0.0.1`，**当前云部署按用户要求为 `0.0.0.0:5100`**），隧道开关取自 `OPS_WIKI_TUNNEL`（当前为 `0`）。改动绑定地址或隧道前必须得到用户确认。
+- 运行方式：`run.sh` 默认 gunicorn **单 worker** + gthread 8 线程；监听地址取自 `OPS_WIKI_HOST`（代码默认 `127.0.0.1`，**当前云部署按用户要求为 `0.0.0.0:5100`**）。改动绑定地址前必须得到用户确认。
 - `.env` 必须由 `scripts/init_security_env.py` 生成，至少包含 `OPS_WIKI_SECRET_KEY`；**禁止**在源码里恢复固定 SECRET_KEY 兜底。`OPS_WIKI_TOTP_SECRET` 为可选，留空即关闭 2FA（当前部署按用户决定关闭）。
 - 公开注册默认关闭（`OPS_WIKI_ALLOW_REGISTRATION=0`）；新增用户/重置密码只用本机 `scripts/manage_users.py`。空库首次初始化必须提供 `OPS_WIKI_SETUP_TOKEN`。
 - 登录 = 密码 + 可选 TOTP；失败限流（IP 20/5min、邮箱 10/15min）、会话 `Secure/HttpOnly/SameSite=Lax`、12 小时过期、停用账号即时失效。若启用 TOTP，必须先在本地把 `otpauth://` 加入 Authenticator，再开启；禁止在用户无法取得密钥时远程开启。
@@ -177,7 +177,7 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 - ❌ 修改文案不跑 `check_i18n.py`。
 - ❌ 把数据文件、密钥、模型提交到 Git。
 - ❌ 恢复源码里的固定 SECRET_KEY，或把 `.env` 提交到 Git。
-- ❌ 未经用户确认修改监听地址或隧道开关：当前 `0.0.0.0:5100` + `OPS_WIKI_TUNNEL=0` 是用户明确配置（家庭直连），不得改回 loopback 或擅自开隧道。
+- ❌ 未经用户确认修改监听地址：当前 `0.0.0.0:5100` 是用户明确配置（家庭直连），不得改回 loopback。
 - ❌ 移除/削弱登录限流、CSRF 同源校验、安全响应头、上传大小/魔数校验；如启用 TOTP，也不得削弱 TOTP。
 - ❌ 重新开启公开注册而不要求 `OPS_WIKI_SETUP_TOKEN` 并做限流。
 - ❌ 允许创建/移动/批量导入挂到他人节点下，或让 API 检索泄露 `api_hidden` 子树的子节点。

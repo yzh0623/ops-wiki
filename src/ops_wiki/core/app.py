@@ -37,9 +37,9 @@ logger = logging.getLogger(__name__)
 _APP_CSP = (
     "default-src 'self'; "
     "script-src 'self' "
-    "'sha256-kLMTdbP3pLQRHzI4AYMXim60x6usVWoGAc2ydjKVFcc=' "  # icons/ant.js
-    "'sha256-P3x3+5ZZ+a0Jm6wMRWn9tUY96AbOthF7BWTsryY1SA4=' "  # i18n/zh_CN.js
-    "'sha256-QjQzPOH1fvSc/65ML5nIC/Jn2kC6DHQNkaNDFeSQMhQ='; "  # i18n/en_US.js
+    "'sha256-kLMTdbP3pLQRHzI4AYMXim60x6usVWoGAc2ydjKVFcc=' "  # 图标包 / icon pack: icons/ant.js
+    "'sha256-P3x3+5ZZ+a0Jm6wMRWn9tUY96AbOthF7BWTsryY1SA4=' "  # 中文语言包 / zh bundle: i18n/zh_CN.js
+    "'sha256-QjQzPOH1fvSc/65ML5nIC/Jn2kC6DHQNkaNDFeSQMhQ='; "  # 英文语言包 / en bundle: i18n/en_US.js
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     "font-src 'self' https://fonts.gstatic.com; "
     "img-src 'self' data: https:; "
@@ -59,15 +59,15 @@ def create_app() -> Flask:
     )
     app.config.from_object(Config)
 
-    # 仅在本机反向代理（cloudflared）后面信任 X-Forwarded-*；origin 只监听 loopback
-    # Trust X-Forwarded-* only behind the local cloudflared proxy; origin is loopback-only
+    # 在受控反向代理后面时信任 X-Forwarded-*（默认开启，可由 OPS_WIKI_TRUST_PROXY 关闭）
+    # Trust X-Forwarded-* behind a controlled reverse proxy (on by default; OPS_WIKI_TRUST_PROXY can disable)
     if app.config.get('TRUST_PROXY'):
         app.wsgi_app = ProxyFix(
             app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=0
         )
 
-    # 健康检查与 robots：供隧道就绪探测 / 禁止搜索引擎索引
-    # Health check and robots: used by the tunnel readiness probe / block indexing
+    # 健康检查与 robots：供就绪探测 / 禁止搜索引擎索引
+    # Health check and robots: readiness probe / block search indexing
     @app.route('/api/health', methods=['GET'])
     def health():
         return jsonify({'status': 'ok'}), 200

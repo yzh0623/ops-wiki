@@ -1,4 +1,4 @@
-/* Ops Wiki — Semantic search panel (sidebar mode switch + vector search results) */
+/* Ops Wiki — 语义搜索面板（侧栏模式切换 + 向量检索结果）/ Semantic search panel (sidebar mode switch + vector search results) */
 const SemanticSearch = (() => {
   const MODE_BTNS = document.querySelectorAll('#sidebar-mode .mode-btn');
   const TREE_BOX = document.getElementById('sidebar-search');
@@ -9,9 +9,9 @@ const SemanticSearch = (() => {
 
   let mode = 'tree';
   let timer = null;
-  let seq = 0; // 递增序号，丢弃过期请求的响应
+  let seq = 0; // 递增序号，丢弃过期请求的响应 / monotonic sequence to discard stale responses
 
-  // ─── Mode switching ───
+  // ─── 模式切换 / Mode switching ───
 
   function setMode(next) {
     if (next === mode) return;
@@ -88,7 +88,7 @@ const SemanticSearch = (() => {
     });
   }
 
-  // ─── Search ───
+  // ─── 语义检索 / Search ───
 
   async function runSearch(keyword) {
     if (!keyword) {
@@ -101,7 +101,7 @@ const SemanticSearch = (() => {
       const res = await fetch(
         '/api/nodes/semantic-search?q=' + encodeURIComponent(keyword) + '&limit=10'
       );
-      if (mySeq !== seq) return; // 已有更新的请求
+      if (mySeq !== seq) return; // 已有更新的请求 / a newer request exists
       const data = await res.json();
       if (mySeq !== seq) return;
       if (!res.ok) {

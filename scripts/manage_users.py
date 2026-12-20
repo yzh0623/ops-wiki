@@ -112,7 +112,8 @@ def cmd_create(args) -> int:
 
 
 def _find_user(identifier: str) -> User | None:
-    '''按邮箱查找；identifier 为 “admin” 时命中（未绑定邮箱的）管理员账号。'''
+    '''按邮箱查找；identifier 为 “admin” 时命中（未绑定邮箱的）管理员账号。
+    Find by email; the alias “admin” matches the admin account with no bound email.'''
     user = User.query.filter_by(email=identifier).first()
     if user is None and identifier.strip().lower() == ADMIN_ALIAS:
         user = User.query.filter(

@@ -18,7 +18,7 @@ from ..core.config import Config
 from . import vector_store as vs
 from .chunker import chunk_document
 from .crypto import decrypt_content
-from .embedding import embed_documents
+from .embedding import embed_documents, embedding_available
 
 
 # 当前索引使用的模型标识（写入 vec_meta 与 vec_index_state）
@@ -105,6 +105,11 @@ def index_node(node_id: int, db_path: str | None = None) -> dict:
             vs.delete_node_chunks(conn, node_id)
             conn.commit()
             return {'status': 'skipped', 'title': title, 'chunks': 0, 'reason': '正文为空 / empty'}
+
+        # 模型未就绪时安静跳过，保证无模型环境也能正常编辑 / Skip quietly without a model
+        if not embedding_available():
+            return {'status': 'skipped', 'title': title, 'chunks': 0,
+                    'reason': '模型未就绪 / embedding model not ready'}
 
         chunks = chunk_document(
             title,

@@ -1,21 +1,21 @@
-/* Ops Wiki — Tree sidebar component (right-click context menu, CRUD, search, drag-and-drop) */
+/* Ops Wiki — 树形侧栏组件（右键菜单、CRUD、搜索、拖拽）/ Tree sidebar component (context menu, CRUD, search, drag-and-drop) */
 
 const Tree = (() => {
-  let allNodes = [];       // Flat list for search/counting
-  let treeData = [];       // Nested tree for rendering
-  let activeId = null;     // Currently active (editor-loaded) node
-  let selectedIds = new Set(); // Multi-selected node IDs (for batch ops)
-  let expandedChildIds = {};    // Accordion state: parentId -> the single expanded CHILD id (null = root)
-  let rightClickedNodeId = null; // Set on right-click; suppresses the next expand for that node
+  let allNodes = [];       // 扁平列表，用于搜索/计数 / Flat list for search/counting
+  let treeData = [];       // 用于渲染的嵌套树 / Nested tree for rendering
+  let activeId = null;     // 当前激活（已加载到编辑器）的节点 / Currently active (editor-loaded) node
+  let selectedIds = new Set(); // 多选节点 ID（批量操作）/ Multi-selected node IDs (for batch ops)
+  let expandedChildIds = {};    // 手风琴状态：parentId -> 唯一展开的子节点 id（null 表示根）/ Accordion state: parentId -> single expanded child id (null = root)
+  let rightClickedNodeId = null; // 右键时记录，用于抑制该节点下一次展开 / Set on right-click; suppresses the next expand for that node
   let searchKeyword = '';
   let currentUserId = null;
-  let contextNodeId = null; // Node ID that was right-clicked
-  let pendingSelectId = null; // ID to select after tree reload
-  let pendingMultiSelect = null; // { ids, parentId } to restore after a batch move
-  let wasDragging = false;    // Prevent click after drag
+  let contextNodeId = null; // 被右键点击的节点 ID / Node ID that was right-clicked
+  let pendingSelectId = null; // 树重载后需要选中的节点 ID / ID to select after tree reload
+  let pendingMultiSelect = null; // 批量移动后需要恢复的 { ids, parentId } / { ids, parentId } to restore after a batch move
+  let wasDragging = false;    // 防止拖拽结束后误触点击 / Prevent click after drag
 
-  // ─── Drag-and-Drop State ───
-  let dragState = null;       // { nodeIds, nodeIdSet, ghostEl, offsetX, offsetY, sourceEls, dropTargetId }
+  // ─── 拖拽状态 / Drag-and-Drop State ───
+  let dragState = null;       // 拖拽状态快照 / drag state: { nodeIds, nodeIdSet, ghostEl, offsetX, offsetY, sourceEls, dropTargetId }
   let dragTimer = null;
   let dragStartX = 0;
   let dragStartY = 0;
@@ -34,7 +34,7 @@ const Tree = (() => {
   const SIDEBAR = document.getElementById('sidebar');
   const SIDEBAR_DIVIDER = document.getElementById('sidebar-divider');
 
-  // ─── Sidebar Drag Resize ───
+  // ─── 侧栏拖拽调整宽度 / Sidebar Drag Resize ───
   let isSidebarDragging = false;
 
   SIDEBAR_DIVIDER.addEventListener('mousedown', (e) => {
@@ -64,7 +64,7 @@ const Tree = (() => {
     if (overlay) overlay.remove();
   });
 
-  // ─── API Calls ───
+  // ─── API 调用 / API Calls ───
 
   async function fetchTree() {
     const res = await fetch('/api/nodes?flat=true');
@@ -73,7 +73,7 @@ const Tree = (() => {
     return data.nodes || [];
   }
 
-  // ─── Tree Building ───
+  // ─── 构建树 / Tree Building ───
 
   function buildTree(nodes, parentId) {
     const result = [];
@@ -86,7 +86,7 @@ const Tree = (() => {
     return result;
   }
 
-  // ─── Rendering ───
+  // ─── 渲染 / Rendering ───
 
   function renderTree() {
     if (!treeData || treeData.length === 0) {
@@ -103,6 +103,8 @@ const Tree = (() => {
       return;
     }
 
+    // 手风琴模式（非搜索）：每个父节点只展开一个子节点（根节点选中的子节点即唯一一级展开项）；
+    // 搜索时所有匹配结果全部展开（取消手风琴约束）。
     // Accordion mode (search inactive): exactly one child expanded per parent
     // (the root's chosen child = one first-level open). During search, all
     // matching results are shown expanded (accordion constraint lifted).
@@ -130,7 +132,7 @@ const Tree = (() => {
     TREE_CONTAINER.innerHTML = renderNodes(data, 0, null);
     bindTreeEvents();
 
-    // Handle pending select after render
+    // 渲染后处理待选中的节点 / Handle pending select after render
     if (pendingSelectId) {
       const id = pendingSelectId;
       pendingSelectId = null;
@@ -142,11 +144,13 @@ const Tree = (() => {
     let html = '<ul class="tree-list">';
     for (const node of nodes) {
       const hasChildren = node.children && node.children.length > 0;
+      // 手风琴：只展开父节点选中的子节点（每层只开一个）；搜索时全部展开。
       // Accordion: only the parent's chosen child is expanded (one open per level).
       // During search, everything renders expanded (accordion constraint lifted).
       let expanded = true;
       if (!searchKeyword) {
         expanded = expandedChildIds[parentKey] === node.id;
+        // 默认：已展开的节点尚未记录子选择时，展开第一个子节点，让分支可见（每层默认开一个）。
         // Default: when an expanded node has no recorded child selection yet,
         // open its first child so the branch reveals itself (one-per-level default).
         if (expanded && hasChildren && expandedChildIds[node.id] === undefined) {
@@ -167,17 +171,17 @@ const Tree = (() => {
       html += `<li class="${cls}" data-id="${node.id}" data-depth="${depth}" data-owner="${node.owner_id || ''}">`;
       html += `<div class="tree-item-content" data-id="${node.id}" data-owner="${node.owner_id || ''}" style="padding-left:${depth * 16 + 8}px">`;
 
-      // Expand/collapse toggle
+      // 展开/折叠开关 / Expand/collapse toggle
       if (hasChildren) {
         html += `<span class="tree-toggle ${expanded ? 'expanded' : ''}">&#9654;</span>`;
       } else {
         html += `<span class="tree-toggle empty">&#9654;</span>`;
       }
 
-      // Owner icon
+      // 所有者图标 / Owner icon
       html += `<span class="tree-icon">${ownerIcon}</span>`;
 
-      // Lock icon (password-locked article)
+      // 锁定图标（密码锁定的文章）/ Lock icon (password-locked article)
       if (node.is_locked) {
         html += `<span class="tree-icon tree-lock-icon" title="${I18n.t('tree.locked')}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>`;
       }
@@ -188,10 +192,10 @@ const Tree = (() => {
         html += `<span class="tree-icon tree-api-icon" title="${I18n.t('tree.apiHidden')}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span>`;
       }
 
-      // Title
+      // 标题 / Title
       html += `<span class="tree-label">${escapeHtml(node.title)}</span>`;
 
-      // Descendant count
+      // 后代数量 / Descendant count
       if (hasChildren) {
         const dc = countDescendants(node);
         if (dc > 0) {
@@ -201,7 +205,7 @@ const Tree = (() => {
 
       html += `</div>`;
 
-      // Children follow this node's own expanded state (recursive accordion).
+      // 子节点跟随自身展开状态（递归手风琴）/ Children follow this node's own expanded state (recursive accordion).
       if (hasChildren) {
         html += `<ul class="tree-children ${expanded ? 'expanded' : ''}">${renderNodes(node.children, depth + 1, node.id)}</ul>`;
       }
@@ -218,7 +222,7 @@ const Tree = (() => {
     return div.innerHTML;
   }
 
-  // ─── Drag-and-Drop Helpers ───
+  // ─── 拖拽辅助函数 / Drag-and-Drop Helpers ───
 
   // 获取指定节点的所有后代 ID
   // Collect every descendant id of a node
@@ -616,10 +620,10 @@ const Tree = (() => {
     }
   }
 
-  // ─── Tree Event Binding ───
+  // ─── 树事件绑定 / Tree Event Binding ───
 
   function bindTreeEvents() {
-    // Toggle expand/collapse
+    // 切换展开/折叠 / Toggle expand/collapse
     TREE_CONTAINER.querySelectorAll('.tree-toggle:not(.empty)').forEach(el => {
       el.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -628,6 +632,7 @@ const Tree = (() => {
         if (!ul) return;
         const nodeId = parseInt(li.dataset.id);
 
+        // 右键守卫：右键点击后抑制该节点的下一次展开，右键本身绝不触发展开。
         // Right-click guard: a right-click "arms" suppression for the next
         // expand on this node; never expand in response to a right-click.
         let suppress = false;
@@ -646,13 +651,14 @@ const Tree = (() => {
           el.classList.add('expanded');
         }
 
+        // 手风琴（非搜索）：展开节点会折叠同父节点下的其它兄弟，每层只保留一个展开的子节点。
         // Accordion (search inactive): expanding any node collapses its siblings
         // under the SAME parent, so only one child stays open at every level.
         if (!searchKeyword) {
           const parentLi = li.parentElement.closest('.tree-item');
           const parentKey = parentLi ? parseInt(parentLi.dataset.id) : null;
           if (!isExpanded) {
-            // This node is now expanded → collapse its siblings.
+            // 该节点已展开 → 折叠其兄弟节点 / This node is now expanded → collapse its siblings.
             expandedChildIds[parentKey] = nodeId;
             li.parentElement.querySelectorAll(':scope > .tree-item').forEach(other => {
               if (other === li) return;
@@ -662,16 +668,16 @@ const Tree = (() => {
               if (ot) ot.classList.remove('expanded');
             });
           } else {
-            // This node was collapsed → clear its accordion selection.
+            // 该节点已折叠 → 清除其手风琴选中状态 / This node was collapsed → clear its accordion selection.
             if (expandedChildIds[parentKey] === nodeId) delete expandedChildIds[parentKey];
           }
         }
       });
     });
 
-    // Left-click + drag initiation on tree-item-content
+    // 左键点击与拖拽启动（tree-item-content）/ Left-click + drag initiation on tree-item-content
     TREE_CONTAINER.querySelectorAll('.tree-item-content').forEach(el => {
-      // Click: select node (skip if just finished dragging)
+      // 点击：选中节点（刚结束拖拽时跳过）/ Click: select node (skip if just finished dragging)
       el.addEventListener('click', (e) => {
         if (wasDragging) {
           wasDragging = false;
@@ -683,7 +689,7 @@ const Tree = (() => {
         selectNode(id, e);
       });
 
-      // Mousedown: start long-press timer for drag
+      // 按下：启动长按拖拽计时器 / Mousedown: start long-press timer for drag
       el.addEventListener('mousedown', (e) => {
         if (e.button !== 0) return;          // 仅左键 / left button only
         if (e.ctrlKey || e.metaKey) return;  // 不干扰多选 / leave multi-select alone
@@ -714,7 +720,7 @@ const Tree = (() => {
         e.preventDefault();
       });
 
-      // Right-click: context menu (also arms the expand-suppression guard)
+      // 右键：打开上下文菜单（同时启用展开抑制守卫）/ Right-click: context menu (also arms the expand-suppression guard)
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -732,7 +738,7 @@ const Tree = (() => {
     });
   }
 
-  // Document-level drag handlers
+  // 文档级拖拽事件处理 / Document-level drag handlers
   document.addEventListener('mousemove', (e) => {
     // 实时追踪鼠标位置（长按等待期间也更新，供 setTimeout 回调使用）
     // Track the pointer live so the setTimeout callback sees the latest position
@@ -761,7 +767,7 @@ const Tree = (() => {
     }
   });
 
-  // ─── Search ───
+  // ─── 搜索 / Search ───
 
   function countDescendants(nodeOrId) {
     if (typeof nodeOrId === 'object' && nodeOrId.children) {
@@ -771,7 +777,7 @@ const Tree = (() => {
       }
       return count;
     }
-    // Fallback: use allNodes flat list
+    // 兜底：使用 allNodes 扁平列表 / Fallback: use allNodes flat list
     let count = 0;
     const children = allNodes.filter(n => n.parent_id === nodeOrId);
     for (const child of children) {
@@ -793,7 +799,7 @@ const Tree = (() => {
     return result;
   }
 
-  // ─── Selection ───
+  // ─── 选择 / Selection ───
 
   // 返回某节点到根的路径（顶层 → 该节点）的 id 数组
   // Return the node's path to the root (top level -> node) as an id array
@@ -817,12 +823,12 @@ const Tree = (() => {
     }
 
     if (event && (event.ctrlKey || event.metaKey)) {
-      // Ctrl+click: toggle multi-select
+      // Ctrl+点击：切换多选 / Ctrl+click: toggle multi-select
       if (selectedIds.has(id)) {
         selectedIds.delete(id);
-        // If deselecting the active node, keep it as active but unselected from multi
+        // 若取消选中的是当前激活节点，保留激活但移出多选 / If deselecting the active node, keep it active but unselected
         if (activeId === id) {
-          // Keep activeId, just remove from multi-select
+          // 保留 activeId，仅从多选集合移除 / Keep activeId, just remove from multi-select
         }
       } else {
         selectedIds.add(id);
@@ -831,22 +837,23 @@ const Tree = (() => {
       return;
     }
 
-    // Normal click: single select
+    // 普通点击：单选 / Normal click: single select
     selectedIds.clear();
     selectedIds.add(id);
     activeId = id;
 
+    // 手风琴：展开完整祖先链，保证选中节点可见（每层只展开一个子节点）；搜索时失效。
     // Accordion: expand the full ancestor chain so the selected node stays
     // visible (one open child per level). Inactive while searching.
     if (!searchKeyword) {
       const chain = getAncestorIds(id);
-      expandedChildIds[null] = chain[0]; // root's chosen child = the top-level ancestor
+      expandedChildIds[null] = chain[0]; // 根节点选中的子节点 = 顶层祖先 / root's chosen child = the top-level ancestor
       for (let i = 0; i < chain.length - 1; i++) {
         expandedChildIds[chain[i]] = chain[i + 1];
       }
     }
 
-    // Fetch node content for editor
+    // 为编辑器加载节点内容 / Fetch node content for editor
     try {
       const res = await fetch(`/api/nodes/${id}`);
       const node = await res.json();
@@ -862,12 +869,12 @@ const Tree = (() => {
     renderTree();
   }
 
-  // ─── Context Menu ───
+  // ─── 右键菜单 / Context Menu ───
 
   function showContextMenu(e, nodeId) {
     contextNodeId = nodeId;
 
-    // If right-clicked node is not in selection, make it the sole selection
+    // 右键节点不在多选集合内时，将其设为唯一选中项 / If right-clicked node is not in selection, make it the sole selection
     if (!selectedIds.has(nodeId)) {
       selectedIds.clear();
       selectedIds.add(nodeId);
@@ -883,7 +890,7 @@ const Tree = (() => {
       return n && n.owner_id === currentUserId;
     });
 
-    // Show/hide items based on ownership
+    // 按所有权显示/隐藏菜单项 / Show/hide items based on ownership
     const deleteItem = menu.querySelector('[data-action="delete"]');
     const batchAuthItem = menu.querySelector('[data-action="batch-authorize"]');
     const batchRevokeItem = menu.querySelector('[data-action="batch-revoke"]');
@@ -904,13 +911,13 @@ const Tree = (() => {
       }
     }
 
-    // Batch operations
+    // 批量操作 / Batch operations
     const showAuthSection = hasOwnedSelection;
     batchAuthItem.style.display = showAuthSection ? '' : 'none';
     batchRevokeItem.style.display = showAuthSection ? '' : 'none';
     transferItem.style.display = showAuthSection && selectedIds.size === 1 ? '' : 'none';
 
-    // Position the menu with bounds checking
+    // 带边界检查定位菜单 / Position the menu with bounds checking
     menu.style.display = 'block';
     const menuRect = menu.getBoundingClientRect();
     const x = Math.min(e.clientX, window.innerWidth - menuRect.width - 8);
@@ -929,17 +936,17 @@ const Tree = (() => {
     menu.style.top = y + 'px';
   }
 
-  // Hide all context menus on click elsewhere
+  // 点击其它位置时隐藏所有右键菜单 / Hide all context menus on click elsewhere
   document.addEventListener('click', () => {
     document.getElementById('context-menu').style.display = 'none';
     document.getElementById('empty-context-menu').style.display = 'none';
   });
 
   document.addEventListener('contextmenu', (e) => {
-    // Prevent default browser context menu
+    // 阻止浏览器默认右键菜单 / Prevent default browser context menu
     if (e.target.closest('#tree-container') || e.target.closest('#sidebar')) {
       e.preventDefault();
-      // If right-clicking on empty space within tree container
+      // 在树容器空白处右键 / If right-clicking on empty space within tree container
       if (!e.target.closest('.tree-item-content')) {
         document.getElementById('context-menu').style.display = 'none';
         showEmptyContextMenu(e);
@@ -947,7 +954,7 @@ const Tree = (() => {
     }
   });
 
-  // ─── CRUD Operations ───
+  // ─── 增删改操作 / CRUD Operations ───
 
   async function addNode(parentId, type) {
     const label = type === 'document' ? I18n.t('tree.docLabel') : I18n.t('tree.articleLabel');
@@ -996,7 +1003,7 @@ const Tree = (() => {
     }
   }
 
-  // ─── Batch Import Helpers ───
+  // ─── 批量导入辅助 / Batch Import Helpers ───
 
   // 批量上传多个文件，返回 { success, failed, firstError } 计数
   // Upload files one by one, returning { success, failed, firstError } counts
@@ -1155,7 +1162,7 @@ const Tree = (() => {
     }
   }
 
-  // ─── Context Menu Action Dispatcher ───
+  // ─── 右键菜单动作分发 / Context Menu Action Dispatcher ───
 
   function handleContextAction(action) {
     const id = contextNodeId;
@@ -1210,7 +1217,7 @@ const Tree = (() => {
     }
   }
 
-  // Bind context menu actions
+  // 绑定右键菜单动作 / Bind context menu actions
   document.querySelectorAll('#context-menu .context-menu-item').forEach(item => {
     item.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1227,7 +1234,7 @@ const Tree = (() => {
     });
   });
 
-  // ─── Public helpers for auth integration ───
+  // ─── 供鉴权模块调用的公共辅助 / Public helpers for auth integration ───
 
   function setCurrentUserId(id) {
     currentUserId = id;
@@ -1237,7 +1244,7 @@ const Tree = (() => {
     currentUserId = null;
   }
 
-  // ─── Load ───
+  // ─── 加载 / Load ───
 
   async function loadTree() {
     try {
@@ -1245,7 +1252,7 @@ const Tree = (() => {
       allNodes = data;
       treeData = buildTree(data, null);
 
-      // Get current user ID if not already set
+      // 若尚未设置则获取当前用户 ID / Get current user ID if not already set
       if (!currentUserId) {
         try {
           const userRes = await fetch('/api/auth/me');
@@ -1262,7 +1269,7 @@ const Tree = (() => {
     }
   }
 
-  // ─── Search Input ───
+  // ─── 搜索输入 / Search Input ───
 
   let searchTimer = null;
   SEARCH_INPUT.addEventListener('input', () => {

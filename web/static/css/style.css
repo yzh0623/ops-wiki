@@ -1,13 +1,8 @@
-/* ==========================================================================
-   Ops Wiki — "Navy & White" Design System
-   A refined, professional knowledge management interface.
-   ========================================================================== */
+/* Ops Wiki — "Navy & White" 设计系统：精致专业的知识管理界面 / "Navy & White" Design System: a refined, professional knowledge management interface */
 
-/* --------------------------------------------------------------------------
-   DESIGN TOKENS
-   -------------------------------------------------------------------------- */
+/* 设计令牌 / DESIGN TOKENS */
 :root {
-  /* === Color Palette — Navy & White === */
+  /* === 配色 — 海军蓝与白色 / Color Palette — Navy & White === */
   --color-primary: #1d3a63;
   --color-primary-hover: #2a568c;
   --color-primary-dark: #13294b;
@@ -19,7 +14,7 @@
   --color-danger-subtle: #fbeaea;
   --color-warning: #c2841a;
 
-  /* === Neutrals === */
+  /* === 中性色 / Neutrals === */
   --color-bg-page: #ffffff;
   --color-bg-sidebar: #13294b;
   --color-bg-sidebar-hover: #1d3a63;
@@ -43,7 +38,7 @@
   --color-highlight-bg: #fde68a;
   --color-admin-header-bg: #f4f7fb;
 
-  /* === Typography === */
+  /* === 字体 / Typography === */
   --font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-size-xs: 12px;
   --font-size-sm: 13px;
@@ -57,7 +52,7 @@
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
 
-  /* === Spacing Scale === */
+  /* === 间距刻度 / Spacing Scale === */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 10px;
@@ -67,21 +62,21 @@
   --space-7: 24px;
   --space-8: 36px;
 
-  /* === Layout Dimensions === */
+  /* === 布局尺寸 / Layout Dimensions === */
   --topbar-height: 56px;
   --toolbar-height: 52px;
   --sidebar-width: 280px;
   --modal-width: 420px;
   --modal-width-wide: 820px;
 
-  /* === Border Radii === */
+  /* === 圆角 / Border Radii === */
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
   --radius-xl: 12px;
   --radius-full: 9999px;
 
-  /* === Shadows === */
+  /* === 阴影 / Shadows === */
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
   --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
@@ -89,19 +84,19 @@
   --shadow-modal: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
   --shadow-context: 0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 4px 10px -6px rgba(0, 0, 0, 0.1);
 
-  /* === Transitions === */
+  /* === 过渡 / Transitions === */
   --transition-fast: 0.15s ease;
   --transition-normal: 0.2s ease;
   --transition-slow: 0.3s ease;
 
-  /* === Z-Index Layers === */
+  /* === 层级 / Z-Index Layers === */
   --z-overlay: 1000;
   --z-toast: 2000;
   --z-context: 3000;
 }
 
 /* --------------------------------------------------------------------------
-   GLOBAL RESET
+   全局重置 / GLOBAL RESET
    -------------------------------------------------------------------------- */
 *,
 *::before,
@@ -127,9 +122,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* --------------------------------------------------------------------------
-   TOPBAR
-   -------------------------------------------------------------------------- */
+/* 顶栏 / TOPBAR */
 #topbar {
   height: var(--topbar-height);
   min-height: var(--topbar-height);
@@ -149,7 +142,7 @@ body {
   gap: var(--space-3);
 }
 
-/* Text-based brand logo */
+/* 文字品牌标识 / Text-based brand logo */
 .brand {
   display: inline-flex;
   align-items: baseline;
@@ -300,7 +293,7 @@ body {
 }
 
 /* --------------------------------------------------------------------------
-   MAIN CONTAINER (Sidebar + Editor)
+   主容器（侧栏 + 编辑器）/ MAIN CONTAINER (Sidebar + Editor)
    -------------------------------------------------------------------------- */
 #main-container {
   flex: 1;
@@ -309,9 +302,7 @@ body {
   min-height: 0;
 }
 
-/* --------------------------------------------------------------------------
-   SIDEBAR
-   -------------------------------------------------------------------------- */
+/* 侧栏 / SIDEBAR */
 #sidebar {
   width: var(--sidebar-width);
   min-width: var(--sidebar-width);
@@ -458,7 +449,7 @@ body {
   overflow: hidden;
 }
 
-/* Sidebar Resize Divider */
+/* 侧栏宽度调整分隔条 / Sidebar Resize Divider */
 .sidebar-divider {
   width: 6px;
   cursor: col-resize;
@@ -491,7 +482,7 @@ body {
   background: var(--color-primary);
 }
 
-/* Tree Container */
+/* 树容器 / Tree Container */
 #tree-container {
   flex: 1;
   overflow-y: auto;
@@ -507,7 +498,7 @@ body {
   line-height: 1.8;
 }
 
-/* Tree Items — BLOCK layout so children stack vertically */
+/* 树节点 — 块级布局，子节点纵向堆叠 / Tree Items — BLOCK layout so children stack vertically */
 .tree-item {
   display: block;
   font-size: var(--font-size-sm);
@@ -554,7 +545,7 @@ body {
   color: rgba(255, 255, 255, 0.8);
 }
 
-/* Tree Expand/Collapse Icon */
+/* 树展开/折叠图标 / Tree Expand/Collapse Icon */
 .tree-toggle {
   display: inline-flex;
   align-items: center;
@@ -583,7 +574,7 @@ body {
   visibility: hidden;
 }
 
-/* Tree Label */
+/* 树标签 / Tree Label */
 .tree-label {
   flex: 1;
   overflow: hidden;
@@ -598,7 +589,7 @@ body {
   font-weight: var(--font-weight-medium);
 }
 
-/* Tree Children Indent — VERTICAL layout */
+/* 树子节点缩进 — 纵向布局 / Tree Children Indent — VERTICAL layout */
 .tree-children {
   display: none;
 }
@@ -607,7 +598,7 @@ body {
   display: block;
 }
 
-/* Node Type Icon */
+/* 节点类型图标 / Node Type Icon */
 .tree-icon {
   font-size: var(--font-size-xs);
   color: var(--color-text-sidebar-muted);
@@ -616,7 +607,7 @@ body {
   align-items: center;
 }
 
-/* Tree Descendant Count */
+/* 树后代数量 / Tree Descendant Count */
 .tree-descendant-count {
   font-size: 10px;
   color: var(--color-text-sidebar-muted);
@@ -631,14 +622,14 @@ body {
   color: rgba(255, 255, 255, 0.6);
 }
 
-/* Tree list */
+/* 树列表 / Tree list */
 .tree-list {
   list-style: none;
   padding-left: 0;
 }
 
 /* --------------------------------------------------------------------------
-   EDITOR AREA
+   编辑区 / EDITOR AREA
    -------------------------------------------------------------------------- */
 #editor-area {
   flex: 1;
@@ -648,7 +639,7 @@ body {
   min-width: 0;
 }
 
-/* Share Bar — horizontal row of nickname chips */
+/* 分享栏 — 昵称胶囊横排 / Share Bar — horizontal row of nickname chips */
 #share-bar {
   display: flex;
   align-items: center;
@@ -681,7 +672,7 @@ body {
   flex-shrink: 0;
 }
 
-/* Toolbar */
+/* 工具栏 / Toolbar */
 #toolbar {
   height: var(--toolbar-height);
   min-height: var(--toolbar-height);
@@ -702,7 +693,7 @@ body {
   overflow-x: auto;
 }
 
-/* Markdown Format Toolbar */
+/* Markdown 格式工具栏 / Markdown Format Toolbar */
 .md-toolbar {
   display: flex;
   align-items: center;
@@ -775,7 +766,7 @@ body {
   justify-content: flex-end;
 }
 
-/* Highlight Search — visually consistent with the Markdown toolbar */
+/* 高亮搜索 — 与 Markdown 工具栏风格一致 / Highlight Search — visually consistent with the Markdown toolbar */
 .highlight-toolbar {
   position: relative;
   gap: 2px;
@@ -813,7 +804,7 @@ body {
   background: var(--color-bg);
 }
 
-/* prev / next navigation buttons (hidden until the input has content) */
+/* 上一处/下一处导航按钮（输入有内容前隐藏）/ prev / next navigation buttons (hidden until the input has content) */
 .hl-nav {
   padding: 0 5px;
   flex-shrink: 0;
@@ -834,7 +825,7 @@ body {
   white-space: nowrap;
 }
 
-/* Save Status — green check + text indicator (fades in, then out after 10s) */
+/* 保存状态 — 绿色对勾 + 文字提示（出现后 10 秒淡出）/ Save Status — green check + text indicator (fades in, then out after 10s) */
 .save-status {
   display: inline-flex;
   align-items: center;
@@ -865,7 +856,7 @@ body {
   line-height: 1;
 }
 
-/* Readonly Badge */
+/* 只读徽标 / Readonly Badge */
 .readonly-badge {
   display: inline-flex;
   align-items: center;
@@ -879,7 +870,7 @@ body {
   white-space: nowrap;
 }
 
-/* Lock Toolbar Button — use higher specificity to override .btn/.btn-sm defaults */
+/* 锁定工具栏按钮 — 用更高优先级覆盖 .btn/.btn-sm 默认样式 / Lock Toolbar Button — higher specificity overrides .btn/.btn-sm defaults */
 .btn.btn-lock {
   display: inline-flex;
   align-items: center;
@@ -902,7 +893,7 @@ body {
   color: var(--color-primary);
 }
 
-/* Tree Lock Icon */
+/* 树锁定图标 / Tree Lock Icon */
 .tree-lock-icon {
   color: var(--color-primary);
 }
@@ -910,7 +901,7 @@ body {
   color: rgba(255, 255, 255, 0.9);
 }
 
-/* Lock Overlay (password gate) */
+/* 锁定遮罩（密码校验）/ Lock Overlay (password gate) */
 .lock-overlay {
   position: absolute;
   inset: 0;
@@ -989,7 +980,7 @@ body {
   min-height: 1em;
 }
 
-/* Lock Dialog — dual view (enable / manage) */
+/* 锁定弹窗 — 双视图（启用/管理）/ Lock Dialog — dual view (enable / manage) */
 #lock-dialog .modal {
   width: 400px;
   max-width: calc(100% - 32px);
@@ -1042,7 +1033,7 @@ body {
 }
 
 
-/* Back-to-top FAB (editing area) */
+/* 回到顶部悬浮按钮（编辑区）/ Back-to-top FAB (editing area) */
 .fab-scroll-top {
   position: absolute;
   right: 22px;
@@ -1080,7 +1071,7 @@ body {
   outline-offset: 2px;
 }
 
-/* Editor Container */
+/* 编辑器容器 / Editor Container */
 #editor-container {
   flex: 1;
   position: relative;
@@ -1109,7 +1100,7 @@ body {
 }
 
 /* --------------------------------------------------------------------------
-   SPLIT EDITOR (Markdown | HTML)
+   分屏编辑器（Markdown | HTML）/ SPLIT EDITOR (Markdown | HTML)
    -------------------------------------------------------------------------- */
 #split-editor {
   display: flex;
@@ -1136,7 +1127,7 @@ body {
   flex-shrink: 0;
 }
 
-/* Markdown Textarea */
+/* Markdown 文本框 / Markdown Textarea */
 #markdown-editor {
   flex: 1;
   width: 100%;
@@ -1158,7 +1149,7 @@ body {
   cursor: default;
 }
 
-/* Split Divider */
+/* 分屏分隔条 / Split Divider */
 .split-divider {
   width: 8px;
   cursor: col-resize;
@@ -1191,7 +1182,7 @@ body {
   background: var(--color-primary);
 }
 
-/* HTML Preview styling */
+/* HTML 预览样式 / HTML Preview styling */
 #html-preview {
   font-family: var(--font-family);
   line-height: 1.7;
@@ -1303,9 +1294,7 @@ body {
   overflow-x: auto;
 }
 
-/* --------------------------------------------------------------------------
-   BUTTONS
-   -------------------------------------------------------------------------- */
+/* 按钮 / BUTTONS */
 .btn {
   padding: var(--space-3) var(--space-6);
   border: 1px solid var(--color-border);
@@ -1350,7 +1339,7 @@ body {
 }
 
 /* --------------------------------------------------------------------------
-   OVERLAY & MODALS
+   遮罩与弹窗 / OVERLAY & MODALS
    -------------------------------------------------------------------------- */
 .overlay {
   position: fixed;
@@ -1402,8 +1391,7 @@ body {
   max-width: calc(100vw - var(--space-8) * 2);
 }
 
-/* 用户管理面板需要更宽：8 列（含最后登录与操作）不折行 */
-/* The user-management panel needs more width for its 8 nowrap columns */
+/* 用户管理面板需要更宽：8 列（含最后登录与操作）不折行 / The user-management panel needs more width for its 8 nowrap columns */
 .modal-xwide {
   width: 1010px;
   max-width: calc(100vw - var(--space-8) * 2);
@@ -1447,7 +1435,7 @@ body {
   background: var(--color-bg-hover-row);
 }
 
-/* Modal Form Elements */
+/* 弹窗表单元素 / Modal Form Elements */
 .modal h2 {
   margin-bottom: var(--space-8);
   font-size: var(--font-size-xl);
@@ -1503,7 +1491,7 @@ body {
   color: var(--color-primary);
 }
 
-/* Two-tone text wordmark inside the auth modals (mirrors the topbar brand) */
+/* 登录弹窗内的双色文字标识（与顶栏品牌一致）/ Two-tone text wordmark inside the auth modals (mirrors the topbar brand) */
 .auth-brand {
   display: inline-flex;
   align-items: baseline;
@@ -1548,7 +1536,7 @@ body {
   text-decoration: underline;
 }
 
-/* Dialog helpers */
+/* 弹窗辅助样式 / Dialog helpers */
 .dialog-hint {
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
@@ -1592,7 +1580,7 @@ body {
 }
 
 /* --------------------------------------------------------------------------
-   ADMIN USER TABLE
+   用户管理表格 / ADMIN USER TABLE
    -------------------------------------------------------------------------- */
 .admin-user-list-scroll {
   max-height: 60vh;
@@ -1602,8 +1590,7 @@ body {
 
 #admin-user-list table {
   width: 100%;
-  /* 窄屏时靠容器横向滚动，正常宽度下 6 列可完整展示 */
-  /* The container scrolls on narrow screens; six columns fit at full width */
+  /* 窄屏时靠容器横向滚动，正常宽度下 6 列可完整展示 / The container scrolls on narrow screens; six columns fit at full width */
   min-width: 860px;
   border-collapse: collapse;
   font-size: var(--font-size-sm);
@@ -1615,13 +1602,11 @@ body {
   text-align: left;
   border-bottom: 1px solid var(--color-border-light);
   font-size: var(--font-size-sm);
-  /* 角色/状态/按钮不折行，避免竖排挤压 */
-  /* Keep roles, statuses and buttons on a single line */
+  /* 角色/状态/按钮不折行，避免竖排挤压 / Keep roles, statuses and buttons on a single line */
   white-space: nowrap;
 }
 
-/* 用户列：邮箱在上一行，昵称 + ID 在下一行 */
-/* User cell: email on the first line, nickname + id on the second */
+/* 用户列：邮箱在上一行，昵称 + ID 在下一行 / User cell: email on the first line, nickname + id on the second */
 #admin-user-list .user-cell-email {
   font-weight: var(--font-weight-medium);
   color: var(--color-text-body);
@@ -1678,7 +1663,7 @@ body {
   background: var(--color-warning);
 }
 
-/* Role badges */
+/* 角色徽标 / Role badges */
 #admin-user-list .role-admin {
   display: inline-flex;
   align-items: center;
@@ -1737,7 +1722,7 @@ body {
   background: var(--color-danger-hover);
 }
 
-/* 管理面板：编辑 / 重置密码按钮 */
+/* 管理面板：编辑 / 重置密码按钮 / Admin panel: edit and reset-password buttons */
 #admin-user-list .btn-edit,
 #admin-user-list .btn-reset-pwd {
   background: var(--color-bg-hover-btn);
@@ -1766,7 +1751,7 @@ body {
 }
 
 /* --------------------------------------------------------------------------
-   TOAST NOTIFICATIONS
+   Toast 通知 / TOAST NOTIFICATIONS
    -------------------------------------------------------------------------- */
 .toast {
   position: fixed;
@@ -1799,7 +1784,7 @@ body {
 }
 
 /* --------------------------------------------------------------------------
-   KEYWORD HIGHLIGHT
+   关键词高亮 / KEYWORD HIGHLIGHT
    -------------------------------------------------------------------------- */
 mark {
   background: var(--color-highlight-bg);
@@ -1814,7 +1799,7 @@ mark.mark-current {
 }
 
 /* --------------------------------------------------------------------------
-   CONTEXT MENU
+   右键菜单 / CONTEXT MENU
    -------------------------------------------------------------------------- */
 .context-menu {
   position: fixed;
@@ -1885,7 +1870,7 @@ mark.mark-current {
 }
 
 /* --------------------------------------------------------------------------
-   USER CHECKLIST (Share / Batch dialogs)
+   用户勾选列表（分享 / 批量弹窗）/ USER CHECKLIST (Share / Batch dialogs)
    -------------------------------------------------------------------------- */
 .user-checklist {
   max-height: 280px;
@@ -1917,9 +1902,9 @@ mark.mark-current {
 }
 
 /* --------------------------------------------------------------------------
-   SCROLLBAR STYLING
+   滚动条样式 / SCROLLBAR STYLING
    -------------------------------------------------------------------------- */
-/* Light scrollbar for editor area */
+/* 编辑区浅色滚动条 / Light scrollbar for editor area */
 #editor-container::-webkit-scrollbar,
 #html-preview::-webkit-scrollbar,
 .user-checklist::-webkit-scrollbar {
@@ -1946,7 +1931,7 @@ mark.mark-current {
   background: #9ca3af;
 }
 
-/* Dark scrollbar for sidebar */
+/* 侧栏深色滚动条 / Dark scrollbar for sidebar */
 #tree-container::-webkit-scrollbar,
 #search-results::-webkit-scrollbar {
   width: 6px;
@@ -1969,7 +1954,7 @@ mark.mark-current {
 }
 
 /* --------------------------------------------------------------------------
-   TREE DRAG-AND-DROP
+   树拖拽 / TREE DRAG-AND-DROP
    -------------------------------------------------------------------------- */
 .tree-drag-ghost {
   position: fixed;
@@ -2037,11 +2022,11 @@ mark.mark-current {
 }
 
 /* --------------------------------------------------------------------------
-   TOASTUI EDITOR OVERRIDES (removed — using textarea + marked.js)
+   ToastUI 编辑器覆盖样式（已移除 — 改用 textarea + marked.js）/ TOASTUI EDITOR OVERRIDES (removed — using textarea + marked.js)
    -------------------------------------------------------------------------- */
 
 /* --------------------------------------------------------------------------
-   RESPONSIVE — Small screens
+   响应式 — 小屏 / RESPONSIVE — Small screens
    -------------------------------------------------------------------------- */
 @media (max-width: 768px) {
   :root {
@@ -2158,19 +2143,19 @@ mark.mark-current {
   --scrollbar-thumb-hover: rgba(100, 116, 139, 0.5);
 }
 
-/* 文字渲染：macOS 抗锯齿，中英文更细腻 */
+/* 文字渲染：macOS 抗锯齿，中英文更细腻 / Text rendering: macOS antialiasing for crisper glyphs */
 body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
-/* 文本选区与品牌色呼应 */
+/* 文本选区与品牌色呼应 / text selection matches the brand colour */
 ::selection {
   background: rgba(42, 86, 140, 0.18);
 }
 
-/* 键盘可达性：Tab 聚焦时显示清晰焦点环，鼠标点击不出现 */
+/* 键盘可达性：Tab 聚焦时显示清晰焦点环，鼠标点击不出现 / keyboard focus ring on Tab, none on mouse click */
 :focus { outline: none; }
 :focus-visible {
   outline: none;
@@ -2178,7 +2163,7 @@ body {
   border-radius: 6px;
 }
 
-/* 按钮微交互：轻按压反馈 */
+/* 按钮微交互：轻按压反馈 / buttons: subtle press feedback */
 button {
   transition: transform 0.12s var(--ease-smooth), filter 0.15s var(--ease-smooth),
     background 0.15s var(--ease-smooth), color 0.15s var(--ease-smooth),
@@ -2192,7 +2177,7 @@ button:disabled {
   cursor: not-allowed;
 }
 
-/* 右键菜单：图标随悬停点亮主色 */
+/* 右键菜单：图标随悬停点亮主色 / context menu: icons light up on hover */
 .context-menu-item:hover svg {
   color: var(--color-primary);
 }
@@ -2200,7 +2185,7 @@ button:disabled {
   background: var(--color-primary-subtle);
 }
 
-/* 树：悬停行圆角化 + 选中行左侧主色指示条 */
+/* 树：悬停行圆角化 + 选中行左侧主色指示条 / tree: rounded hover rows + indicator bar on the selected row */
 .tree-item-content {
   border-radius: 6px;
   transition: background 0.12s var(--ease-smooth), color 0.12s var(--ease-smooth);
@@ -2223,7 +2208,7 @@ button:disabled {
   flex-shrink: 0;
 }
 
-/* 编辑器预览：更舒适的阅读排版 */
+/* 编辑器预览：更舒适的阅读排版 / editor preview: more comfortable reading typography */
 #html-preview {
   line-height: 1.75;
 }
@@ -2273,7 +2258,7 @@ button:disabled {
   color: var(--color-primary-hover);
 }
 
-/* 滚动条：细窄半透明，悬停加深 */
+/* 滚动条：细窄半透明，悬停加深 / scrollbars: thin and translucent, darker on hover */
 *::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -2293,7 +2278,7 @@ button:disabled {
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
-/* 尊重系统"减弱动态效果"偏好 */
+/* 尊重系统"减弱动态效果"偏好 / respect the system "reduce motion" preference */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -2310,18 +2295,15 @@ button:disabled {
    引导提示、强制改密、个人资料（API Key）、用户管理扩展
    ============================================================ */
 
-/* 用户管理：顶部工具栏（新建用户）
-   右内边距与表格单元格一致，保证按钮与列表右边缘对齐；底部留白与列表隔开 */
-/* User-management toolbar: the right inset matches the table cells so the
-   button aligns with the list edge, with breathing room above the table */
+/* 用户管理：顶部工具栏（新建用户）右内边距与表格单元格一致，保证按钮与列表右边缘对齐；底部留白与列表隔开
+   User-management toolbar: the right inset matches the table cells so the button aligns with the list edge */
 .admin-toolbar {
   display: flex;
   justify-content: flex-end;
   padding: 0 var(--space-4) var(--space-4);
 }
 
-/* 注册/新建用户弹窗左上角关闭按钮（与右上角语言切换错开） */
-/* Close button in the top-left corner of the register dialog */
+/* 注册/新建用户弹窗左上角关闭按钮（与右上角语言切换错开） / Close button in the top-left corner of the register dialog */
 .modal > .btn-close.modal-close-corner {
   position: absolute;
   top: var(--space-4);
@@ -2329,21 +2311,19 @@ button:disabled {
   z-index: 2;
 }
 
-/* 管理员“新建用户”模式下不需要“已有账号？/取消”那一行（用左上角 × 取消） */
-/* Hide the “Already have an account?” row in admin-create mode; the × cancels */
+/* 管理员“新建用户”模式下不需要“已有账号？/取消”那一行（用左上角 × 取消）/ Hide the “Already have an account?” row in admin-create mode; the × cancels */
 #register-modal.admin-mode .auth-switch {
   display: none !important;
 }
 
-/* 账号设置：修改密码按钮右对齐 */
-/* Profile dialog: right-align the update-password button */
+/* 账号设置：修改密码按钮右对齐 / Profile dialog: right-align the update-password button */
 #profile-overlay #btn-pwd-save {
   display: block;
   margin-left: auto;
   margin-top: var(--space-2);
 }
 
-/* “初始密码”徽标 */
+/* “初始密码”徽标 / "initial password" badge */
 .badge {
   display: inline-flex;
   align-items: center;
@@ -2359,13 +2339,13 @@ button:disabled {
   color: var(--color-warning);
 }
 
-/* 列表中的弱化文本（从未登录等） */
+/* 列表中的弱化文本（从未登录等）/ dimmed text in lists (never logged in, etc.) */
 .dim-text {
   color: var(--color-text-placeholder);
   font-size: var(--font-size-xs);
 }
 
-/* 引导管理员提示：账密展示框 */
+/* 引导管理员提示：账密展示框 / bootstrap admin hint: credential box */
 .cred-box {
   display: flex;
   gap: var(--space-3);
@@ -2383,13 +2363,13 @@ button:disabled {
   user-select: all;
 }
 
-/* 强调类提示（引导警告 / 仅显示一次） */
+/* 强调类提示（引导警告 / 仅显示一次）/ emphasis hints (bootstrap warning / shown once) */
 .dialog-hint--warn {
   color: var(--color-warning);
   font-weight: var(--font-weight-medium);
 }
 
-/* 个人资料弹窗 */
+/* 个人资料弹窗 / profile dialog */
 .profile-section {
   margin-bottom: var(--space-5);
 }
@@ -2422,7 +2402,7 @@ button:disabled {
   flex: 1;
 }
 
-/* API Key：前缀行与明文展示行 */
+/* API Key：前缀行与明文展示行 / API key prefix row and plaintext row */
 .key-row {
   display: flex;
   gap: var(--space-2);
@@ -2453,14 +2433,13 @@ button:disabled {
    Editor 2.0: title bar on top, block-based WYSIWYG editing below
    ============================================================ */
 
-/* 上下布局（覆盖旧版左右分栏） */
-/* Vertical layout, replacing the old side-by-side panes */
+/* 上下布局（覆盖旧版左右分栏）/ Vertical layout, replacing the old side-by-side panes */
 #split-editor {
   flex-direction: column;
   min-height: 0;
 }
 
-/* ── 标题栏 ── */
+/* ── 标题栏 / Title bar ── */
 #doc-title-bar {
   flex-shrink: 0;
   padding: var(--space-6) var(--space-8) var(--space-3);
@@ -2494,8 +2473,7 @@ button:disabled {
   cursor: default;
 }
 
-/* ── 块编辑区（滚动容器复用原预览容器） ── */
-/* ── The block stack scroller (reuses the old preview container) ── */
+/* ── 块编辑区（滚动容器复用原预览容器）/ The block stack scroller (reuses the old preview container) ── */
 .block-stack {
   flex: 1 1 auto;
   min-height: 0;
@@ -2529,14 +2507,12 @@ button:disabled {
   padding: 0;
 }
 
-/* 块内编辑框：与正文同字体同字号同行高，只留下一个闪烁光标 */
-/* The in-block textarea matches the body typography; only a caret shows */
+/* 块内编辑框：与正文同字体同字号同行高，只留下一个闪烁光标 / The in-block textarea matches the body typography; only a caret shows */
 .block-source {
   display: block;
   width: 100%;
   min-height: 1.75em;
-  /* 与 #html-preview p 的 0.7em 上下间距对齐，避免切换时跳动 */
-  /* Match the 0.7em paragraph margins so mode switching does not jump */
+  /* 与 #html-preview p 的 0.7em 上下间距对齐，避免切换时跳动 / Match the 0.7em paragraph margins so mode switching does not jump */
   margin: 0.7em 0;
   padding: 0;
   border: 0;
@@ -2561,8 +2537,7 @@ button:disabled {
   box-shadow: none;
 }
 
-/* 表格单元格就地编辑：不展开整表源码，只在该格内出现输入框 */
-/* In-place table cell editing: no raw-table source, just an input in the cell */
+/* 表格单元格就地编辑：不展开整表源码，只在该格内出现输入框 / In-place table cell editing: no raw-table source, just an input in the cell */
 .doc-block th.is-editing-cell,
 .doc-block td.is-editing-cell {
   background: rgba(29, 58, 99, 0.06);
@@ -2631,7 +2606,7 @@ button:disabled {
   --color-highlight-bg: #f6e3b0;
   --color-admin-header-bg: #f5f0e5;
 
-  /* 字体：衬线展示字（品牌 / 标题） + 无衬线正文 */
+  /* 字体：衬线展示字（品牌 / 标题） + 无衬线正文 / typography: serif display font + sans-serif body */
   --font-display: 'Fraunces', 'Georgia', 'Times New Roman', serif;
 
   --shadow-sm: 0 1px 2px rgba(50, 40, 25, 0.06);
@@ -2642,7 +2617,7 @@ button:disabled {
   --focus-ring: 0 0 0 2px rgba(169, 118, 44, 0.4);
 }
 
-/* ── 顶栏：平面墨色 + 细描边，去掉旧渐变 ── */
+/* ── 顶栏：平面墨色 + 细描边，去掉旧渐变 / Topbar: flat ink + hairline border ── */
 #topbar {
   background: var(--color-bg-sidebar);
   background-image: none;
@@ -2664,7 +2639,7 @@ button:disabled {
   font-weight: 500;
 }
 
-/* ── 语言胶囊在墨色顶栏上的观感 ── */
+/* ── 语言胶囊在墨色顶栏上的观感 / language pill on the ink topbar ── */
 .lang-switch--dark {
   background: rgba(255, 255, 255, 0.07);
   border-color: rgba(255, 255, 255, 0.14);
@@ -2800,7 +2775,7 @@ button:disabled {
   background: var(--color-border-light);
 }
 
-/* ── 侧栏：选中行改黄铜指示条 ── */
+/* ── 侧栏：选中行改黄铜指示条 / sidebar: brass indicator bar ── */
 .sidebar-tree .tree-item.active > .tree-item-content,
 #tree-container .tree-item.active > .tree-item-content {
   box-shadow: inset 2px 0 0 0 var(--color-accent);
@@ -2810,13 +2785,13 @@ button:disabled {
   border-right: 1px solid rgba(0, 0, 0, 0.28);
 }
 
-/* ── 工具栏：纸面 + 细线 ── */
+/* ── 工具栏：纸面 + 细线 / toolbar: paper surface + hairline ── */
 #toolbar {
   background: var(--color-bg-toolbar);
   border-bottom: 1px solid var(--color-border-light);
 }
 
-/* ── 编辑区：标题用衬线展示字，去掉虚线 ── */
+/* ── 编辑区：标题用衬线展示字，去掉虚线 / editor: serif display title, no dashed underline ── */
 #doc-title-bar {
   border-bottom: 1px solid var(--color-border-light);
   padding: var(--space-7) var(--space-8) var(--space-4);
@@ -2830,7 +2805,7 @@ button:disabled {
   line-height: 1.3;
 }
 
-/* 正文内的标题也使用展示字，形成编辑风排版 */
+/* 正文内的标题也使用展示字，形成编辑风排版 / body headings use the display serif too */
 #html-preview h1,
 #html-preview h2 {
   font-family: var(--font-display);
@@ -2838,7 +2813,7 @@ button:disabled {
   letter-spacing: 0;
 }
 
-/* ── 弹窗/登录面：纸面质感 ── */
+/* ── 弹窗/登录面：纸面质感 / dialogs and login: paper feel ── */
 .modal {
   background: #fffdf8;
   border: 1px solid var(--color-border);
@@ -2864,13 +2839,12 @@ button:disabled {
   font-weight: 500;
 }
 
-/* Toast 落在顶栏下方，避免盖住账号区 */
-/* Keep toasts below the top bar so they never cover the account area */
+/* Toast 落在顶栏下方，避免盖住账号区 / Keep toasts below the top bar so they never cover the account area */
 .toast {
   top: calc(var(--topbar-height) + 12px);
 }
 
-/* ── 选区与滚动条呼应黄铜色 ── */
+/* ── 选区与滚动条呼应黄铜色 / selection and scrollbars echo the brass accent ── */
 ::selection {
   background: rgba(169, 118, 44, 0.22);
 }
@@ -3147,8 +3121,7 @@ button:disabled {
   background: transparent;
 }
 
-/* 工具栏与标题、正文同宽（880px 居中），不要横跨整个编辑区 */
-/* Keep the toolbar in the same centred 880px column as the title and body */
+/* 工具栏与标题、正文同宽（880px 居中），不要横跨整个编辑区 / Keep the toolbar in the same centred 880px column as the title and body */
 .rich-editor .vditor-toolbar {
   width: 100%;
   max-width: 880px;
@@ -3170,10 +3143,8 @@ button:disabled {
   background: transparent;
 }
 
-/* 编辑区占满剩余视口高度；底部呼吸留白挪到可滚动内容里，
-   这样 pre 本身是满高的滚动容器，而不是被 padding 挤矮 */
-/* Fill the remaining viewport height; the bottom breathing room lives inside
-   the scroll container instead of shrinking it */
+/* 编辑区占满剩余视口高度；底部呼吸留白挪到可滚动内容里，这样 pre 本身是满高的滚动容器，而不是被 padding 挤矮
+   Fill the remaining viewport height; the bottom breathing room lives inside the scroll container */
 .rich-editor .vditor-ir {
   max-width: 880px;
   margin: 0 auto;
@@ -3184,11 +3155,9 @@ button:disabled {
 .rich-editor .vditor-ir > pre.vditor-reset {
   height: 100%;
   padding: var(--space-6) 0 28vh;
-  /* 聚焦/选区时保持纸面底色，不变白 */
-  /* Keep the paper background on focus/selection; never turn white */
+  /* 聚焦/选区时保持纸面底色，不变白 / Keep the paper background on focus/selection; never turn white */
   background: transparent !important;
-  /* 隐藏滚动条但保留滚动能力 */
-  /* Hide the scrollbar while keeping the area scrollable */
+  /* 隐藏滚动条但保留滚动能力 / Hide the scrollbar while keeping the area scrollable */
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -3217,8 +3186,7 @@ button:disabled {
   color: var(--color-text-body);
 }
 
-/* 去掉编辑区的粗边框与聚焦底色，保持纸面观感 */
-/* Drop the focus frame and focus fill; keep the paper look */
+/* 去掉编辑区的粗边框与聚焦底色，保持纸面观感 / Drop the focus frame and focus fill; keep the paper look */
 .rich-editor .vditor-ir:focus,
 .rich-editor .vditor-ir .vditor-reset:focus,
 .rich-editor .vditor-reset:focus,
@@ -3228,15 +3196,13 @@ button:disabled {
   background: transparent !important;
 }
 
-/* Mermaid / 图表预览不要被裁剪（不要改 svg 尺寸，Mermaid 自己按 max-width 缩放） */
-/* Never clip rendered diagrams; leave Mermaid's own max-width sizing intact */
+/* Mermaid / 图表预览不要被裁剪（不要改 svg 尺寸，Mermaid 自己按 max-width 缩放）/ Never clip rendered diagrams; leave Mermaid's own max-width sizing intact */
 .rich-editor .vditor-ir__preview {
   overflow: visible !important;
   max-height: none !important;
 }
 
-/* 少数 Mermaid 图的 viewBox 偏小，允许内容溢出绘制，避免节点被裁 */
-/* Some Mermaid viewBoxes are too small; let content paint outside */
+/* 少数 Mermaid 图的 viewBox 偏小，允许内容溢出绘制，避免节点被裁 / Some Mermaid viewBoxes are too small; let content paint outside */
 .rich-editor .vditor-ir__preview svg {
   overflow: visible !important;
 }
@@ -3248,8 +3214,7 @@ button:disabled {
   letter-spacing: 0;
 }
 
-/* 富文本模式下隐藏旧块编辑的格式化按钮与高亮搜索（Vditor 有自己的工具栏）
-   注意：工具栏在 #split-editor 之外，因此以编辑器容器为作用域 */
+/* 富文本模式下隐藏旧块编辑的格式化按钮与高亮搜索（Vditor 有自己的工具栏）；工具栏在 #split-editor 之外，因此以编辑器容器为作用域 / hide old block formatting buttons and highlight search in rich mode (Vditor has its own toolbar); scope to the editor container */
 body.rich-mode #md-toolbar .md-btn,
 body.rich-mode #highlight-input,
 body.rich-mode #hl-prev,
@@ -3271,12 +3236,12 @@ body.rich-mode #btn-insert-image,
   display: none !important;
 }
 
-/* 富文本模式：隐藏块栈（JS 也会切换，这里再兜一层） */
+/* 富文本模式：隐藏块栈（JS 也会切换，这里再兜一层）/ rich mode: hide the block stack (JS toggles it too; CSS fallback) */
 #split-editor.rich-mode #html-preview {
   display: none;
 }
 
-/* 富文本模式下，外层工具栏只保留右侧的保存提示与锁定按钮，收成一条窄带 */
+/* 富文本模式下，外层工具栏只保留右侧的保存提示与锁定按钮，收成一条窄带 / in rich mode the outer toolbar keeps only the save indicator and lock button on the right, as a narrow strip */
 body.rich-mode #toolbar {
   height: 40px;
   min-height: 40px;
@@ -3293,8 +3258,7 @@ body.rich-mode .toolbar-right {
   margin-left: auto;
 }
 
-/* 单块渲染失败：只破坏这一块，原始 Markdown 一并给出便于修复 */
-/* A failed block only breaks itself and shows its raw Markdown */
+/* 单块渲染失败：只破坏这一块，原始 Markdown 一并给出便于修复 / A failed block only breaks itself and shows its raw Markdown */
 .block-error {
   border-left: 3px solid var(--color-danger);
   background: var(--color-danger-subtle);

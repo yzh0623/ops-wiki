@@ -583,7 +583,7 @@ const I18n = (() => {
       'admin.operationFailed': '操作失败',
       'admin.operationFailedMsg': '操作失败: {msg}',
 
-      // ── 账号管理闭环 / 账号管理 ──
+      // ── 账号管理闭环 / Account management ──
       'common.save': '保存',
       'common.close': '关闭',
       'nav.profile': '账号',
@@ -655,13 +655,13 @@ const I18n = (() => {
     try {
       const stored = normalize(localStorage.getItem(STORAGE_KEY));
       if (stored) return stored;
-    } catch (e) { /* 隐私模式下可能不可用 */ }
+    } catch (e) { /* 隐私模式下可能不可用 / may be unavailable in private mode */ }
     const m = document.cookie.match(new RegExp('(?:^|;\\s*)' + COOKIE_NAME + '=([^;]+)'));
     return (m && normalize(m[1])) || DEFAULT_LANG;
   }
 
   function persist(next) {
-    try { localStorage.setItem(STORAGE_KEY, next); } catch (e) { /* ignore */ }
+    try { localStorage.setItem(STORAGE_KEY, next); } catch (e) { /* 忽略存储失败 / ignore storage failure */ }
     // 1 年有效，SameSite=Lax，后端据此翻译返回消息
     // One-year lifetime with SameSite=Lax; the backend uses it to localise responses
     document.cookie = COOKIE_NAME + '=' + next + ';path=/;max-age=31536000;SameSite=Lax';

@@ -135,7 +135,11 @@ def submit(node_id: int, user_id: int) -> None:
 def warmup() -> None:
     def _load_model() -> None:
         try:
-            from .embedding import _load, device_label
+            from .embedding import _load, device_label, embedding_available
+            if not embedding_available():
+                logger.info('embedding 模型未就绪，跳过预加载；语义检索暂不可用 / '
+                            'embedding model not ready; skipping preload')
+                return
             _load()
             logger.info('embedding 模型已常驻内存 device=%s', device_label())
         except Exception:

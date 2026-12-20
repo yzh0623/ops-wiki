@@ -54,7 +54,7 @@ def check_js() -> None:
         for lineno, line in enumerate(text.splitlines(), 1):
             if not CJK.search(line):
                 continue
-            if 'console.' in line:      # 开发者日志保持中文，不面向用户
+            if 'console.' in line:      # 开发者日志保持中文，不面向用户 / dev logs stay Chinese (not UI)
                 continue
             errors.append(f'{name}:{lineno} 残留中文: {line.strip()[:80]}')
 
@@ -86,7 +86,8 @@ def parse_i18n_keys() -> dict[str, set]:
 
 
 def _sample_fstring(node: ast.JoinedStr) -> list[str]:
-    '''把 f-string 的占位符分别替换为数字/文字，得到可测试的样例文案'''
+    '''把 f-string 的占位符分别替换为数字/文字，得到可测试的样例文案。
+    Replace f-string expressions with numbers/words to get testable sample messages.'''
     parts_literal = ''.join(
         part.value for part in node.values if isinstance(part, ast.Constant)
     )
@@ -149,8 +150,8 @@ def check_backend() -> list[str]:
 
 
 def check_runtime_variables() -> None:
-    '''views.py 里存在变量拼接的提示，单独校验其取值'''
-    # Some messages in views.py are built from variables, so validate their values
+    '''views.py 里存在变量拼接的提示，单独校验其取值。
+    Some messages in views.py are built from variables, so validate their values.'''
     samples = [
         '已授权 1 条', '已撤销 1 条',
         '邮箱不能为空; 密码至少6位',           # auth 的 '; '.join(errors)

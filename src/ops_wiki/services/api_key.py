@@ -99,7 +99,8 @@ DEFAULT_KEY_NAME = 'default'
 
 
 def get_default_key(user: User) -> ApiKey | None:
-    '''返回用户当前有效的默认 Key；不存在返回 None。'''
+    '''返回用户当前有效的默认 Key；不存在返回 None。
+    Return the user's active default key, or None when absent.'''
     return ApiKey.query.filter_by(
         user_id=user.id, name=DEFAULT_KEY_NAME, is_active=True
     ).first()

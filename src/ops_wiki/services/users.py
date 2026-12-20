@@ -41,7 +41,8 @@ _EMAIL_RE = re.compile(r'.+@.+\..+')
 
 
 def email_error(email: str) -> str | None:
-    '''返回中文校验错误（交由 i18n 翻译），合格时返回 None。'''
+    '''返回中文校验错误（交由 i18n 翻译），合格时返回 None。
+    Return a Chinese validation error (translated by i18n), or None when valid.'''
     email = (email or '').strip()
     if not email:
         return '邮箱不能为空'

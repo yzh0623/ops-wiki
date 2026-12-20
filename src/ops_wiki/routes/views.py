@@ -287,7 +287,9 @@ def get_node(node_id):
     data['owner_id'] = node.owner_id
     data['is_owner'] = (node.owner_id == current_user.id)
     data['locked'] = bool(node.is_locked)
-    data['unlocked'] = False  # 锁定严格生效，每次打开都需输入密码；解锁仅用于本次响应，不跨请求保留
+    # 锁定严格生效，每次打开都需输入密码；解锁仅用于本次响应，不跨请求保留
+    # Locks are strict: every open asks for the password; an unlock covers this response only
+    data['unlocked'] = False
 
     # 锁定状态的文章一律不返回明文内容，前端展示密码解锁遮罩
     # A locked article never returns plaintext; the UI shows the password overlay
@@ -1174,15 +1176,15 @@ def _import_word(file, parent_id, original_filename=None):
 
 
 class _WordConverterUnavailable(Exception):
-    '''系统里没有安装 LibreOffice。'''
+    '''系统里没有安装 LibreOffice。/ LibreOffice is not installed.'''
 
 
 class _WordConversionFailed(Exception):
-    '''转换工具存在，但没有产出可用文件。'''
+    '''转换工具存在，但没有产出可用文件。/ Converter exists but produced no usable file.'''
 
 
 class _WordInvalidFormat(Exception):
-    '''文件头和扩展名都不像 Word 文档。'''
+    '''文件头和扩展名都不像 Word 文档。/ Header and extension do not look like a Word file.'''
 
 
 _OLE_SIGNATURE = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
@@ -1350,6 +1352,7 @@ def _docx_paragraph_blocks(para, style, image_rels, qn):
                 text_buf.append(' ')
             else:
                 # 图片可能包在 mc:AlternateContent 等容器里
+                # Images may be wrapped in containers such as mc:AlternateContent
                 add_images(child)
 
     flush_text()

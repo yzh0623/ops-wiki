@@ -4,17 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Ops Wiki</title>
-  <!-- Google Fonts -->
+  <!-- Google Fonts（离线时回退系统字体）/ Google Fonts (falls back to system fonts offline) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&display=swap">
-  <!-- Custom CSS -->
+  <!-- 自定义样式 / Custom CSS -->
   <link rel="stylesheet" href="/static/css/style.css">
   <!-- KaTeX（LaTeX 公式渲染）样式 / KaTeX styles for LaTeX rendering -->
   <link rel="stylesheet" href="/static/vendor/katex.min.css">
 </head>
 <body>
-  <!-- Top Navigation Bar -->
+  <!-- 顶栏 / Top Navigation Bar -->
   <header id="topbar">
     <div class="topbar-left">
       <a class="brand" href="#" data-i18n-aria="nav.home" aria-label="Ops Wiki home">
@@ -27,8 +27,7 @@
         <button type="button" data-lang="zh" lang="zh-CN">中</button>
         <button type="button" data-lang="en" lang="en">EN</button>
       </div>
-      <!-- 账号区：所有操作收进一个下拉，顶栏只留头像 + 语言 -->
-      <!-- Account area: every action lives in one dropdown; the bar keeps only avatar + language -->
+      <!-- 账号区：所有操作收进一个下拉，顶栏只留头像 + 语言 / Account area: one dropdown holds every action -->
       <div id="user-menu" class="user-menu" style="display:none">
         <button id="btn-user-menu" type="button" class="user-menu-trigger"
                 aria-haspopup="menu" aria-expanded="false"
@@ -49,9 +48,9 @@
     </div>
   </header>
 
-  <!-- Main Content -->
+  <!-- 主体内容 / Main Content -->
   <div id="main-container">
-    <!-- Left Sidebar -->
+    <!-- 左侧栏 / Left Sidebar -->
     <aside id="sidebar">
       <div id="sidebar-header">
         <div id="sidebar-mode" role="tablist" data-i18n-aria="sidebar.modeLabel" aria-label="Search mode">
@@ -75,17 +74,17 @@
       </div>
     </aside>
 
-    <!-- Sidebar Resize Divider -->
+    <!-- 侧栏宽度调整分隔条 / Sidebar Resize Divider -->
     <div id="sidebar-divider" class="sidebar-divider">
       <div class="sidebar-divider-handle"></div>
     </div>
 
-    <!-- Right Editor Area -->
+    <!-- 右侧编辑区 / Right Editor Area -->
     <main id="editor-area">
-      <!-- Share recipients bar -->
+      <!-- 分享接收者栏 / Share recipients bar -->
       <div id="share-bar" style="display:none"></div>
 
-      <!-- Toolbar Row -->
+      <!-- 工具栏 / Toolbar Row -->
       <div id="toolbar">
         <div class="toolbar-left">
           <div class="md-toolbar highlight-toolbar" role="search" data-i18n-aria="editor.highlightToolbar" aria-label="Highlight keyword search">
@@ -135,7 +134,7 @@
         </div>
       </div>
 
-      <!-- Split Editor Container -->
+      <!-- 分屏编辑器容器 / Split Editor Container -->
       <div id="editor-container">
         <div id="editor-placeholder" class="editor-placeholder">
           <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="opacity:0.3;margin-bottom:16px"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
@@ -153,12 +152,9 @@
           <div id="html-preview" class="block-stack">
             <div id="block-list" class="block-list"></div>
           </div>
-          <!-- 富文本编辑区（Vditor IR）：所有者编辑时使用，只读视图仍走上面的分块渲染 -->
-          <!-- Rich-text editing surface (Vditor IR) for the owner; readers keep the
-               block-by-block renderer above for failure isolation -->
+          <!-- 富文本编辑区（Vditor IR）：所有者编辑时使用，只读视图仍走上面的分块渲染 / Rich-text editing surface (Vditor IR) for the owner; readers keep the block renderer above -->
           <div id="vditor-editor" class="rich-editor" style="display:none"></div>
-          <!-- 隐藏的 Markdown 源：保存 / 自动保存沿用原管线，用户不再看到该区域 -->
-          <!-- Hidden Markdown source: the save/autosave pipeline stays unchanged -->
+          <!-- 隐藏的 Markdown 源：保存 / 自动保存沿用原管线，用户不再看到该区域 / Hidden Markdown source: the save/autosave pipeline stays unchanged -->
           <textarea id="markdown-editor" style="display:none" aria-hidden="true" spellcheck="false"></textarea>
         </div>
         <button id="btn-scroll-top" class="fab fab-scroll-top" type="button" data-i18n-title="editor.backToTop" title="Back to top" data-i18n-aria="editor.backToTop" aria-label="Back to top">
@@ -184,7 +180,7 @@
     </main>
   </div>
 
-  <!-- Auth Overlay -->
+  <!-- 登录/注册遮罩 / Auth Overlay -->
   <div id="auth-overlay" class="overlay">
     <div class="modal" id="login-modal">
       <div class="lang-switch" data-lang-switch role="group" aria-label="Language">
@@ -240,7 +236,7 @@
     </div>
   </div>
 
-  <!-- Admin Modal -->
+  <!-- 用户管理弹窗 / Admin Modal -->
   <div id="admin-overlay" class="overlay" style="display:none">
     <div class="modal modal-xwide" id="admin-modal">
       <div class="modal-header">
@@ -254,10 +250,10 @@
     </div>
   </div>
 
-  <!-- Loading Toast -->
+  <!-- Toast 通知 / Loading Toast -->
   <div id="toast" class="toast" style="display:none"></div>
 
-  <!-- Context Menu -->
+  <!-- 右键菜单 / Context Menu -->
   <div id="context-menu" class="context-menu" style="display:none">
     <div class="context-menu-item" data-action="add-child">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
@@ -303,7 +299,7 @@
     </div>
   </div>
 
-  <!-- Empty Space Context Menu (for root-level add) -->
+  <!-- 空白处右键菜单（新建根节点）/ Empty Space Context Menu (for root-level add) -->
   <div id="empty-context-menu" class="context-menu" style="display:none">
     <div class="context-menu-item" data-action="add-root">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
@@ -311,7 +307,7 @@
     </div>
   </div>
 
-  <!-- Batch Dialog -->
+  <!-- 批量授权弹窗 / Batch Dialog -->
   <div id="batch-dialog" class="overlay" style="display:none">
     <div class="modal modal-wide">
       <div class="modal-header">
@@ -326,7 +322,7 @@
     </div>
   </div>
 
-  <!-- Transfer Dialog -->
+  <!-- 转让弹窗 / Transfer Dialog -->
   <div id="transfer-dialog" class="overlay" style="display:none">
     <div class="modal">
       <div class="modal-header">
@@ -342,7 +338,7 @@
     </div>
   </div>
 
-  <!-- Rename Dialog -->
+  <!-- 重命名弹窗 / Rename Dialog -->
   <div id="rename-dialog" class="overlay" style="display:none">
     <div class="modal">
       <div class="modal-header">
@@ -356,7 +352,7 @@
     </div>
   </div>
 
-  <!-- Lock Settings Dialog -->
+  <!-- 密码锁定设置弹窗 / Lock Settings Dialog -->
   <div id="lock-dialog" class="overlay" style="display:none">
     <div class="modal">
       <div class="modal-header">
@@ -498,7 +494,7 @@
     </div>
   </div>
 
-  <!-- Admin: edit user dialog -->
+  <!-- 管理员：编辑用户弹窗 / Admin: edit user dialog -->
   <div id="user-edit-overlay" class="overlay" style="display:none">
     <div class="modal">
       <div class="modal-header">
@@ -538,7 +534,7 @@
     </div>
   </div>
 
-  <!-- Scripts -->
+  <!-- 脚本 / Scripts -->
   <script src="/static/js/marked.min.js"></script>
   <!-- Mermaid 流程图 / 时序图等图表渲染 / Mermaid rendering for diagrams -->
   <!-- ?v= 版本串用于绕过浏览器缓存，升级 vendor 文件时请同步更新
