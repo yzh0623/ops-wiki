@@ -1289,6 +1289,30 @@ const WikiEditor = (() => {
   let vditorReady = false;
   let pendingMarkdown = null;
   let richMode = false;
+  let richTailObserver = null;
+
+  // 编辑区末尾预留一屏可视高度的空白（Word 式滚动空间）：通过 CSS 变量驱动
+  // 滚动容器末尾的 ::after 块，不写入 Markdown，保存时不会出现多余空行。
+  // Reserve one visible-height of blank space at the end of the rich editor via
+  // a CSS variable on the scroller's ::after block; it is never written to the
+  // Markdown source.
+  function syncRichEditorTailHeight() {
+    if (!RICH_HOST) return;
+    const scroller = RICH_HOST.querySelector('.vditor-ir > pre.vditor-reset');
+    if (!scroller) return;
+    const height = scroller.clientHeight;
+    if (height > 0) {
+      scroller.style.setProperty('--editor-tail-height', height + 'px');
+    }
+  }
+
+  function watchRichEditorTailHeight() {
+    if (RICH_HOST && !richTailObserver && typeof ResizeObserver !== 'undefined') {
+      richTailObserver = new ResizeObserver(() => syncRichEditorTailHeight());
+      richTailObserver.observe(RICH_HOST);
+    }
+    syncRichEditorTailHeight();
+  }
 
   // 富文本模式开关：同时标记编辑区容器，供外部工具栏隐藏用
   // Toggle rich mode and mark the editor container so the outer toolbar can hide
@@ -1449,6 +1473,8 @@ const WikiEditor = (() => {
           pendingMarkdown = null;
           setRichMarkdown(md);
         }
+        watchRichEditorTailHeight();
+        requestAnimationFrame(syncRichEditorTailHeight);
       },
     });
     return vditor;
@@ -1479,6 +1505,7 @@ const WikiEditor = (() => {
     vditor.setValue(markdown || '', true);
     MARKDOWN_SOURCE.value = markdown || '';
     setTimeout(() => { suppressVditorInput = false; }, 300);
+    requestAnimationFrame(syncRichEditorTailHeight);
   }
 
   // 语言切换后重建编辑器（Vditor 的界面文案在初始化时确定）
@@ -1926,6 +1953,8 @@ const WikiEditor = (() => {
     if (BTN_SCROLL_TOP) BTN_SCROLL_TOP.addEventListener('click', scrollEditorToTop);
     initMarkdownToolbar();
     initLockUI();
+    window.addEventListener('resize', syncRichEditorTailHeight);
+    watchRichEditorTailHeight();
   }
 
   let hlTimer = null;

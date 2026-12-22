@@ -3154,12 +3154,22 @@ button:disabled {
 
 .rich-editor .vditor-ir > pre.vditor-reset {
   height: 100%;
-  padding: var(--space-6) 0 28vh;
   /* 聚焦/选区时保持纸面底色，不变白 / Keep the paper background on focus/selection; never turn white */
   background: transparent !important;
   /* 隐藏滚动条但保留滚动能力 / Hide the scrollbar while keeping the area scrollable */
   scrollbar-width: none;
   -ms-overflow-style: none;
+}
+
+/* 末尾预留一屏可视高度的空白（Word 式滚动空间）：用 ::after 放在内容末尾，
+   不会挤高滚动容器本身；只设置 --editor-tail-height，不写入 Markdown。
+   Reserve one visible-height of blank space at the end as a block pseudo-element,
+   so it extends scroll height without growing the scroll container; it is never
+   written into the Markdown source. */
+.rich-editor .vditor-ir > pre.vditor-reset::after {
+  content: "";
+  display: block;
+  height: var(--editor-tail-height, 60vh) !important;
 }
 
 .rich-editor .vditor-ir > pre.vditor-reset::-webkit-scrollbar {
@@ -3184,6 +3194,28 @@ button:disabled {
   font-size: var(--font-size-md);
   line-height: 1.75;
   color: var(--color-text-body);
+}
+
+/* 编辑态表格：约束在可视宽度内并按列换行，避免撑破编辑区产生横向滚动
+   Tables in the rich editor: fit the visible width and wrap cell content, so
+   wide cells never push the table beyond the editor viewport. Vditor's default
+   styles use display:block + word-break:keep-all + white-space:nowrap. */
+.rich-editor .vditor-reset table {
+  display: table;
+  table-layout: fixed;
+  width: 100%;
+  max-width: 100%;
+  overflow: visible;
+  word-break: break-word;
+  white-space: normal;
+}
+
+.rich-editor .vditor-reset table th,
+.rich-editor .vditor-reset table td {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  vertical-align: top;
 }
 
 /* 去掉编辑区的粗边框与聚焦底色，保持纸面观感 / Drop the focus frame and focus fill; keep the paper look */
