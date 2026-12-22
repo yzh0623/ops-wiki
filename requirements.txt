@@ -19,5 +19,5 @@ openpyxl==3.1.5
 # numpy 必须 < 2，否则与 torch 2.2.2 的 ABI 不兼容 / numpy must stay < 2 for torch 2.2.2
 numpy==1.26.4
 torch==2.2.2+cpu
-transformers==4.51.3
+transformers==5.25.0
 huggingface_hub==0.36.2
