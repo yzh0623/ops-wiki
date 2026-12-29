@@ -133,9 +133,10 @@ Config flow: `run.sh` sources `.env` for default resolution; `core/config.py::_l
 - **Owner editing surface (Vditor IR)**: vendored Vditor 3.10.8, lazy-loaded; type-to-render (headings, lists, tasks, quotes, code blocks, tables, `$...$` / `$$...$$`, ```` ```mermaid ````); Enter creates a new paragraph / list item; edit table cells in place; toolbar covers undo/redo, headings, bold/italic/strikethrough, lists, tasks, quotes, code, tables, links and image upload.
 - **Read-only surface (block rendering)**: non-owners get block-by-block `marked → KaTeX → DOMPurify → Mermaid`; a broken block only shows a local error and its raw Markdown; keyword highlighting is read-only.
 - **Saving**: `Ctrl/⌘+S` saves immediately; one minute after typing stops it autosaves; the title bar renames the document and updates the sidebar; saving commits the active block first.
+- **Reading position**: per-user, per-article scroll offset (`reading_position` table); switching articles flushes the current article and restores the target one after render, starting at the top when no record exists; manual scrolling cancels a pending restore.
 - **Password lock** (articles only): every open requires the password; only a hash is stored; an unlock applies to that response only; locked articles are excluded from the semantic index and unreadable via API.
-- **Document protection** (`node.api_hidden`): context-menu toggle for owners; the node and its entire subtree are hidden / 403 / excluded from search for API clients; the web UI is unaffected.
-- **Share / batch grant / transfer**: sharing needs the recipient's RSA public key (created with the account); batch grant supports recursion; transfer re-encrypts ciphertext with the new owner's public key; sharing sends an email when SMTP is configured (logs otherwise).
+- **Document protection** (`node.api_hidden`, top secret): context-menu toggle for owners; the node and its entire subtree are owner-only in the web UI, hidden / 403 / excluded from title and semantic search / excluded from index events / image reads blocked for API clients; sharing, batch grants and transfers are rejected, and existing grants are revoked when protection is enabled or the node is moved into a protected subtree.
+- **Share / batch grant / transfer**: sharing needs the recipient's RSA public key (created with the account); batch grant supports recursion; transfer re-encrypts ciphertext with the new owner's public key; sharing sends an email when SMTP is configured (logs otherwise); protected subtrees are rejected with 403.
 - **Images**: paste / drag / toolbar upload all go through `/api/images/upload`; magic-byte validation, 20MB per image, `secrets`-based random names; `/images/<file>` requires login and direct SVG visits get a sandbox CSP.
 
 ### File import and remote images
@@ -148,7 +149,7 @@ Config flow: `run.sh` sources `.env` for default resolution; `core/config.py::_l
 
 ### Semantic search
 
-- Sidebar "Semantic" mode: natural-language queries return node title, snippet, distance and similarity score, filtered by permission and excluding locked articles; API-key calls additionally exclude protected subtrees.
+- Sidebar "Semantic" mode: natural-language queries return node title, snippet, distance and similarity score, filtered by permission and excluding locked articles; protected subtrees are owner-only and always excluded from API calls.
 - Index: `sqlite-vec` in the same database; title-prefixed, blank-line paragraph chunks (target 450 tokens, 15% overlap, max 512); 1024-d normalised vectors.
 - Incremental: content fingerprint (title + plaintext SHA-256); saving / creating / renaming / importing queues a deduplicated background rebuild, and the page polls `GET /api/nodes/index-events` for toasts; deleting a node removes its index.
 - Bulk / rebuild scripts:
@@ -165,7 +166,7 @@ Config flow: `run.sh` sources `.env` for default resolution; `core/config.py::_l
 - Every account (admins included) gets a `default` key at creation; only the sha256 hash and prefix are stored, and the plaintext is shown once at creation (`manage_api_key.py create`) or rotation in the web UI.
 - Headers: `X-API-Key: owk_...` or `Authorization: Bearer owk_...`.
 - **Globally read-only**: any `POST / PUT / DELETE / PATCH` with a key returns 403; the guard lives in `core/app.py::before_request`, not in individual routes.
-- Permissions match the key owner (owned + granted nodes); **unreadable**: protected subtrees (hidden from lists, 403 on detail, excluded from title / semantic search) and locked articles (403 on detail, excluded from search).
+- Permissions match the key owner (owned + granted nodes); **unreadable**: protected subtrees (owner-only in the web UI; API lists hide them, detail returns 403, title / semantic search and index events exclude them, image reads return 403) and locked articles (403 on detail, excluded from search).
 - Web UI Account dialog shows the prefix and lets you regenerate and copy once (limit 5/hour); no endpoint returns someone else's key.
 - Built-in **API Docs** (account menu → API Docs): 6 tabs (Getting started / Document tree / Node detail / Title search / Semantic search / Auxiliary), with parameters, fields, status codes and curl / Python / Java samples; single data source `web/static/api-docs.json`.
 
@@ -304,6 +305,7 @@ Business tables (`models/models.py`):
 | `user` | `id`, `email`(unique), `password_hash`, `nickname`, `is_active`, `is_admin`, `must_change_password`, `last_login_at`, `rsa_public_key`, `rsa_private_key`, `created_at` | The bootstrap admin is the only account allowed `email=''` |
 | `node` | `id`, `parent_id`(self FK), `title`, `content`, `type`(`document`/`article`), `owner_id`, `encrypted_key`, `is_locked`, `lock_password_hash`, `api_hidden`, `sort_order`, `created_at`, `updated_at` | Unique `(parent_id,title)`; article content is hybrid-encrypted |
 | `node_permission` | `id`, `node_id`, `grantor_id`, `grantee_id`, `is_active`, `created_at` | Grant / revoke record; unique `(node_id,grantee_id)` |
+| `reading_position` | `id`, `user_id`, `node_id`, `scroll_top`, `updated_at` | Per-user, per-article scroll offset, unique `(user_id,node_id)` |
 | `api_key` | `id`, `user_id`, `name`, `key_hash`(sha256), `key_prefix`, `is_active`, `created_at`, `last_used_at`, `expires_at` | Hash + prefix only; `last_used_at` refreshed at most every 60s |
 
 Vector tables (`services/vector_store.py`, same database):
@@ -339,7 +341,8 @@ Documents `/api` (`routes/views.py`):
 |---|---|---|
 | POST | `/nodes` | Create a node (only under own parent) |
 | GET | `/nodes` | Tree or `?flat=true` list (fills in granted ancestor chain; API filters protected subtrees) |
-| GET / PUT / DELETE | `/nodes/<id>` | Detail (locked articles omit plaintext) / update (encryption, lock, protection) / delete (refuses foreign descendants; direct children move up) |
+| GET / PUT / DELETE | `/nodes/<id>` | Detail (includes `read_position`; locked articles omit plaintext) / update (encryption, lock, protection) / delete (refuses foreign descendants; direct children move up) |
+| PUT | `/nodes/<id>/read-position` | Save the session user's reading scroll offset (API keys are blocked by the read-only guard) |
 | POST | `/nodes/<id>/unlock` | Verify lock password, return plaintext for this response only (limit 10/10min) |
 | PUT | `/nodes/<id>/move` | Move one node (cycle check, own parent only) |
 | POST | `/nodes/batch-move` | Batch move selected nodes (dedupe ancestors, duplicate-title precheck, cycle check) |
@@ -347,10 +350,10 @@ Documents `/api` (`routes/views.py`):
 | GET | `/nodes/search` | Title search (API excludes protected subtrees and locked articles) |
 | GET | `/nodes/semantic-search` | Semantic search (limit 30/min; permission-filtered) |
 | GET | `/nodes/index-events` | Poll vector rebuild events (`?after=<seq>`) |
-| POST | `/nodes/<id>/share` | Share with an active user + email notification |
+| POST | `/nodes/<id>/share` | Share with an active user + email notification (403 for protected subtrees) |
 | DELETE | `/nodes/<id>/share/<grantee_id>` | Revoke share |
-| POST | `/nodes/batch-authorize` | Bulk grant / revoke (supports `recursive`) |
-| POST | `/nodes/<id>/transfer` | Transfer ownership (re-encrypts ciphertext; supports `recursive`) |
+| POST | `/nodes/batch-authorize` | Bulk grant / revoke (supports `recursive`; grants on protected subtrees return 403) |
+| POST | `/nodes/<id>/transfer` | Transfer ownership (re-encrypts ciphertext; supports `recursive`; containing protected nodes returns 403) |
 | POST | `/nodes/import/batch` | JSON batch import |
 | POST | `/nodes/import/file` | Generic file import (routed by extension) |
 | POST | `/nodes/<parent_id>/import` | Markdown / text import |
@@ -394,7 +397,7 @@ Other (`core/app.py`, `routes/views.py`): `GET /api/health`, `GET /robots.txt`, 
 
 - `services/crypto.py`: random AES-256-GCM key encrypts content, RSA-2048 OAEP-SHA256 wraps the AES key; articles are encrypted automatically, documents stay plaintext; share / transfer rewraps the key.
 - Locked articles: password stored as a werkzeug hash; every open requires unlocking (no cross-request unlock); the indexer skips locked articles and API detail returns 403 / search excludes them.
-- Document protection: `_in_api_hidden_subtree()` walks the full ancestor chain; list filtering, detail 403, title / semantic search exclusion; web sessions unaffected.
+- Document protection: `services/protection.py` walks the full ancestor chain; protected subtrees are owner-only in the web UI, isolated from API lists / detail / title and semantic search / index events / images, revoke grants when enabled or moved into, and reject sharing / batch grants / transfers.
 - Data permissions: create / move / batch import / transfer / delete verify ownership; deleting a node with foreign descendants is refused; granted nodes include their ancestor chain in the tree.
 
 ### 2. Security baseline

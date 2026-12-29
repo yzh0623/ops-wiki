@@ -94,6 +94,32 @@ class Node(db.Model):
         return f'<Node {self.title}>'
 
 
+# 每用户每篇文章的阅读位置（编辑区滚动高度）；换文章后恢复到上次停下的位置
+# Per-user, per-article reading position (editor scroll offset); restored on reopen
+class ReadingPosition(db.Model):
+
+    __tablename__ = 'reading_position'
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False, index=True
+    )
+    node_id = db.Column(
+        db.Integer, db.ForeignKey('node.id', ondelete='CASCADE'), nullable=False, index=True
+    )
+    scroll_top = db.Column(db.Integer, nullable=False, default=0)
+    updated_at = db.Column(
+        db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'node_id', name='uq_reading_position_user_node'),
+    )
+
+    def __repr__(self) -> str:
+        return f'<ReadingPosition user={self.user_id} node={self.node_id} top={self.scroll_top}>'
+
+
 # 节点授权/回收记录：is_active=True 表示授权有效，False 表示已回收
 # Node grant record: is_active=True means granted, False means revoked
 class NodePermission(db.Model):

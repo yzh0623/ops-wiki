@@ -243,6 +243,21 @@ const Tree = (() => {
     return subtree.includes(checkId);
   }
 
+  // 判断节点自身或祖先是否开启文档保护（最高保密）
+  // Whether the node itself or an ancestor has document protection enabled
+  function isInProtectedSubtree(nodeId) {
+    let current = allNodes.find(n => n.id === nodeId);
+    const seen = new Set();
+    while (current && !seen.has(current.id)) {
+      if (current.api_hidden) return true;
+      seen.add(current.id);
+      current = current.parent_id != null
+        ? allNodes.find(n => n.id === current.parent_id)
+        : null;
+    }
+    return false;
+  }
+
   // 只保留选择集中的“根”：祖先也被选中时，后代随祖先一起移动
   // Keep only the roots of the selection: descendants follow their selected ancestor
   function topLevelNodeIds(ids) {
@@ -861,7 +876,7 @@ const Tree = (() => {
         showToast(I18n.t('tree.noPermissionView'), 'error');
       }
       if (typeof WikiEditor !== 'undefined') {
-        WikiEditor.loadContent(id, node.content || '', node.grantees || [], node.is_owner, node.locked, node.unlocked, node.title);
+        WikiEditor.loadContent(id, node.content || '', node.grantees || [], node.is_owner, node.locked, node.unlocked, node.title, node.read_position);
       }
     } catch (e) {
       showToast(I18n.t('tree.loadContentFailed'), 'error');
@@ -889,6 +904,7 @@ const Tree = (() => {
       const n = allNodes.find(an => an.id === id);
       return n && n.owner_id === currentUserId;
     });
+    const hasProtectedSelection = [...selectedIds].some(id => isInProtectedSubtree(id));
 
     // 按所有权显示/隐藏菜单项 / Show/hide items based on ownership
     const deleteItem = menu.querySelector('[data-action="delete"]');
@@ -912,10 +928,12 @@ const Tree = (() => {
     }
 
     // 批量操作 / Batch operations
+    // 最高保密：受保护节点（含受保护子树内的节点）禁止授权与转让
+    // Top secret: protected nodes (and nodes inside protected subtrees) cannot be granted or transferred
     const showAuthSection = hasOwnedSelection;
-    batchAuthItem.style.display = showAuthSection ? '' : 'none';
+    batchAuthItem.style.display = showAuthSection && !hasProtectedSelection ? '' : 'none';
     batchRevokeItem.style.display = showAuthSection ? '' : 'none';
-    transferItem.style.display = showAuthSection && selectedIds.size === 1 ? '' : 'none';
+    transferItem.style.display = showAuthSection && selectedIds.size === 1 && !hasProtectedSelection ? '' : 'none';
 
     // 带边界检查定位菜单 / Position the menu with bounds checking
     menu.style.display = 'block';

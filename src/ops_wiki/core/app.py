@@ -93,6 +93,10 @@ def create_app() -> Flask:
     @app.route('/images/<path:filename>')
     @login_required
     def serve_image(filename):
+        # 图片只服务于 Web 界面；API Key 是只读文档接口，不提供图片读取
+        # Images are for the web UI only; API keys are for document reads, not images
+        if getattr(g, 'auth_via_api_key', False):
+            return jsonify({'error': 'API 密钥无法读取图片'}), 403
         # 图片可能含文章私密内容，未登录一律不可访问（<img> 会自动携带会话 Cookie）
         # Article images can be private; require a session (the <img> tag sends cookies)
         resp = send_from_directory(images_dir, filename)
@@ -229,6 +233,15 @@ def create_app() -> Flask:
         # 兼容旧库：逐列补齐缺失字段（SQLite 不支持一次 ALTER 多列）
         # Backfill missing columns on old databases (one ALTER per column)
         _migrate_schema()
+        # 启动时清理历史数据：受保护子树仅所有者可见，不得保留有效授权
+        # Startup cleanup: protected subtrees are owner-only and must hold no active grants
+        from ..services.protection import revoke_grants_in_protected_subtrees
+        revoked_protected = revoke_grants_in_protected_subtrees()
+        if revoked_protected:
+            logger.warning(
+                '已收回受文档保护子树的 %d 条历史授权 / revoked %d protected-subtree grant(s)',
+                revoked_protected, revoked_protected,
+            )
         # 空库自动引导管理员；已有管理员则不做任何处理（幂等）
         # Bootstrap the admin on an empty DB; no-op when an admin already exists
         _bootstrap_admin()

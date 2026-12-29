@@ -106,6 +106,7 @@ const ImageFix = (() => {
           node.locked,
           node.unlocked,
           node.title,
+          node.read_position,
         );
       }
     } catch (_) {}

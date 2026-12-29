@@ -137,7 +137,7 @@ const App = (() => {
           if (nodeRes.ok) {
             const node = await nodeRes.json();
             if (typeof WikiEditor !== 'undefined') {
-              WikiEditor.loadContent(activeId, node.content || "", node.grantees || [], node.is_owner, node.locked, node.unlocked, node.title);
+              WikiEditor.loadContent(activeId, node.content || "", node.grantees || [], node.is_owner, node.locked, node.unlocked, node.title, node.read_position);
             }
           }
         } catch (_) {}
@@ -180,7 +180,7 @@ const App = (() => {
           if (nodeRes.ok) {
             const node = await nodeRes.json();
             if (typeof WikiEditor !== 'undefined') {
-              WikiEditor.loadContent(activeId, node.content || "", node.grantees || [], node.is_owner, node.locked, node.unlocked, node.title);
+              WikiEditor.loadContent(activeId, node.content || "", node.grantees || [], node.is_owner, node.locked, node.unlocked, node.title, node.read_position);
             }
           }
         } catch (_) {}

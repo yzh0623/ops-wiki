@@ -21,7 +21,7 @@ from flask_login import login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
 
 from ..core.extensions import db
-from ..models import Node, User, NodePermission as NodePerm
+from ..models import Node, User, NodePermission as NodePerm, ReadingPosition
 from ..services import api_key
 from ..services.crypto import encrypt_content, decrypt_content
 from ..services.email_utils import send_notification
@@ -29,6 +29,7 @@ from ..services import vector_store as vs
 from ..services.embedding import embed_query, embedding_available
 from ..services.remote_images import localize_markdown, localize_one, _sniff_image_ext
 from ..services.security import SlidingWindowLimiter, client_ip
+from ..services.protection import in_protected_subtree, revoke_subtree_grants
 
 import secrets
 import time
@@ -253,12 +254,16 @@ def create_node():
 # 判断用户是否有权限访问该节点
 # Check whether a user may access a node
 def _can_access(node: Node, user: User) -> bool:
+    if node.owner_id == user.id:
+        return True
+    # 文档保护（最高保密）：受保护子树仅所有者可在 Web 界面访问
+    # Document protection (top secret): protected subtrees are owner-only in the web UI
+    if in_protected_subtree(node):
+        return False
     if node.owner_id is None:
         # 无主历史节点只允许管理员访问，避免任意登录用户按 ID 读取
         # Legacy unowned nodes are admin-only so arbitrary users cannot read by id
         return bool(user.is_admin)
-    if node.owner_id == user.id:
-        return True
     perm = NodePerm.query.filter_by(
         node_id=node.id, grantee_id=user.id
     ).order_by(NodePerm.created_at.desc()).first()
@@ -283,6 +288,11 @@ def get_node(node_id):
             return jsonify({'error': '该文档已开启文档保护，API 无法读取'}), 403
         if node.type == 'article' and node.is_locked:
             return jsonify({'error': '锁定文章无法通过 API 读取'}), 403
+
+    read_pos = ReadingPosition.query.filter_by(
+        user_id=current_user.id, node_id=node.id
+    ).first()
+    data['read_position'] = int(read_pos.scroll_top) if read_pos else 0
 
     data['owner_id'] = node.owner_id
     data['is_owner'] = (node.owner_id == current_user.id)
@@ -320,12 +330,7 @@ def get_node(node_id):
 # 判断节点是否位于已开启文档保护的子树内（含自身）
 # Whether the node sits inside an API-protected subtree (including itself)
 def _in_api_hidden_subtree(node: Node) -> bool:
-    current: Node | None = node
-    while current is not None:
-        if current.api_hidden:
-            return True
-        current = current.parent
-    return False
+    return in_protected_subtree(node)
 
 
 # API 视角下过滤受保护子树（祖先目录链保留，保证树仍能渲染）
@@ -364,16 +369,56 @@ def _grantee_list(node: Node) -> list[dict]:
     ]
 
 
+@views_bp.route('/nodes/<int:node_id>/read-position', methods=['PUT'])
+@login_required
+# 保存当前用户在该文章中的阅读位置（编辑区滚动高度）；仅 Web 会话可写
+# Save the caller's reading position (editor scroll offset) for a node; web session only
+def update_read_position(node_id):
+    node = Node.query.get_or_404(node_id)
+    if not _can_access(node, current_user):
+        return jsonify({'error': '无权访问此节点'}), 404
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': '阅读位置无效'}), 400
+    raw = data.get('scroll_top')
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return jsonify({'error': '阅读位置无效'}), 400
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return jsonify({'error': '阅读位置无效'}), 400
+    if value != value or value in (float('inf'), float('-inf')):
+        return jsonify({'error': '阅读位置无效'}), 400
+    value = max(0, min(int(round(value)), 10_000_000))
+
+    row = ReadingPosition.query.filter_by(
+        user_id=current_user.id, node_id=node.id
+    ).first()
+    if row is None:
+        row = ReadingPosition(
+            user_id=current_user.id, node_id=node.id, scroll_top=value
+        )
+        db.session.add(row)
+    else:
+        row.scroll_top = value
+    db.session.commit()
+    return jsonify({
+        'scroll_top': value,
+        'updated_at': row.updated_at.isoformat() if row.updated_at else None,
+    }), 200
+
+
 @views_bp.route('/nodes/<int:node_id>/unlock', methods=['POST'])
 @login_required
 # 校验锁定密码，正确则返回明文内容并将会话标记为已解锁
 # Verify the lock password; on success return plaintext for this response only
 def unlock_node(node_id):
     node = Node.query.get_or_404(node_id)
-    if not node.is_locked:
-        return jsonify({'error': '此文章未锁定'}), 400
     if not _can_access(node, current_user):
         return jsonify({'error': '无权访问此节点'}), 404
+    if not node.is_locked:
+        return jsonify({'error': '此文章未锁定'}), 400
 
     unlock_key = f'unlock:{current_user.id}:{client_ip()}'
     retry_after = _UNLOCK_LIMITER.retry_after(unlock_key)
@@ -467,6 +512,10 @@ def update_node(node_id):
         if not isinstance(value, bool):
             return jsonify({'error': 'api_hidden 必须为布尔值'}), 400
         node.api_hidden = value
+        if value:
+            # 最高保密：开启保护时收回该节点及整棵子树已有授权
+            # Top secret: enabling protection revokes existing grants in the subtree
+            revoke_subtree_grants(node.id)
 
     db.session.commit()
     # 内容或标题变化会影响分块与向量，异步整篇重建
@@ -532,6 +581,13 @@ def list_nodes():
     # API-key access: hide nodes with document protection on, plus their subtrees
     if api_key.is_api_request():
         all_nodes = _filter_api_hidden(all_nodes)
+    else:
+        # Web 会话：受保护子树仅所有者可见（防止历史遗留授权泄漏）
+        # Web sessions: protected subtrees are owner-only (block stale grants too)
+        all_nodes = [
+            n for n in all_nodes
+            if n.owner_id == current_user.id or not _in_api_hidden_subtree(n)
+        ]
 
     if flat:
         return jsonify({'nodes': [_node_dict(n) for n in all_nodes]}), 200
@@ -578,10 +634,11 @@ def delete_node(node_id):
         if foreign is not None:
             return jsonify({'error': '存在不属于你的子节点，无法删除'}), 403
 
-    # 删除节点及其所有子节点的权限记录
-    # Delete permission rows for the node and its descendants
+    # 删除节点及其所有子节点的权限记录与阅读位置
+    # Delete permission rows and reading positions for the node and its descendants
     all_ids = [node.id] + subtree_ids
     NodePerm.query.filter(NodePerm.node_id.in_(all_ids)).delete(synchronize_session=False)
+    ReadingPosition.query.filter(ReadingPosition.node_id.in_(all_ids)).delete(synchronize_session=False)
 
     # 删除所有子节点
     # Delete all descendant nodes
@@ -639,6 +696,10 @@ def move_node(node_id):
         subtree_ids = _get_subtree_ids(node.id)
         if new_parent_id in subtree_ids:
             return jsonify({'error': '不能移动到子节点下'}), 400
+        # 移入受保护子树后节点自动转为最高保密，需收回已有授权
+        # Moving under a protected parent makes the subtree protected; drop old grants
+        if in_protected_subtree(parent):
+            revoke_subtree_grants(node.id)
 
     node.parent_id = new_parent_id
     db.session.commit()
@@ -736,10 +797,15 @@ def batch_move_nodes():
         ((c.sort_order or 0) for c in target_children if c.id not in effective_set),
         default=0,
     )
+    moving_into_protected = parent_id is not None and in_protected_subtree(parent)
     for offset, nid in enumerate(effective_ids, start=1):
         node = node_by_id[nid]
         node.parent_id = parent_id
         node.sort_order = base_order + offset
+        # 移入受保护子树后节点自动转为最高保密，需收回已有授权
+        # Moving under a protected parent makes the subtree protected; drop old grants
+        if moving_into_protected:
+            revoke_subtree_grants(nid)
 
     try:
         db.session.commit()
@@ -813,6 +879,13 @@ def search_nodes():
     # API keys must also exclude children of protected ancestors, not just self flags
     if api_key.is_api_request():
         nodes = [n for n in nodes if not _in_api_hidden_subtree(n)]
+    else:
+        # Web 会话：受保护子树仅所有者可见
+        # Web sessions: protected subtrees are owner-only
+        nodes = [
+            n for n in nodes
+            if n.owner_id == current_user.id or not _in_api_hidden_subtree(n)
+        ]
     return jsonify({'nodes': [_node_dict(n) for n in nodes]}), 200
 
 
@@ -871,6 +944,13 @@ def semantic_search_nodes():
             nid: node for nid, node in nodes.items()
             if not _in_api_hidden_subtree(node)
         }
+    else:
+        # Web 会话：受保护子树仅所有者可见
+        # Web sessions: protected subtrees are owner-only
+        nodes = {
+            nid: node for nid, node in nodes.items()
+            if node.owner_id == current_user.id or not _in_api_hidden_subtree(node)
+        }
 
     results = []
     for hit in hits:
@@ -910,8 +990,21 @@ def index_events():
     except (TypeError, ValueError):
         after = 0
 
+    events = events_after(after, current_user.id)
+    if api_key.is_api_request() and events:
+        # API Key 不可看到受保护节点的转换事件标题
+        # API keys must not see conversion-event titles of protected nodes
+        node_ids = {e['node_id'] for e in events}
+        nodes_by_id = {
+            n.id: n for n in Node.query.filter(Node.id.in_(node_ids)).all()
+        }
+        events = [
+            e for e in events
+            if e['node_id'] in nodes_by_id
+            and not _in_api_hidden_subtree(nodes_by_id[e['node_id']])
+        ]
     return jsonify({
-        'events': events_after(after, current_user.id),
+        'events': events,
         'latest': latest_seq(),
     }), 200
 
@@ -924,6 +1017,8 @@ def share_node(node_id):
     node = Node.query.get_or_404(node_id)
     if node.owner_id != current_user.id:
         return jsonify({'error': '只有所有者才能分享此节点'}), 403
+    if _in_api_hidden_subtree(node):
+        return jsonify({'error': '受文档保护的节点不能分享或授权'}), 403
 
     data = request.get_json(force=True)
     grantee_id = data.get('grantee_id')
@@ -1609,6 +1704,10 @@ def batch_authorize():
     for n in nodes:
         if n.owner_id != current_user.id:
             return jsonify({'error': f'无权操作节点 {n.id}'}), 403
+    # 受保护子树不能授权给他人；撤销仍放行以便清理历史授权
+    # Protected subtrees cannot be granted; revoke stays allowed for cleanup
+    if is_active and any(_in_api_hidden_subtree(n) for n in nodes):
+        return jsonify({'error': '受文档保护的节点不能分享或授权'}), 403
 
     # 校验所有目标用户
     # Verify every target user exists
@@ -1667,6 +1766,17 @@ def transfer_node(node_id):
     if not new_owner or not new_owner.is_active:
         return jsonify({'error': '目标用户不存在或未激活'}), 404
 
+    # 受保护子树（含开启保护的祖先）禁止转让；递归转让不得带走受保护子节点
+    # Protected subtrees (including protected ancestors) cannot be transferred;
+    # recursive transfers must not include any protected descendant
+    if _in_api_hidden_subtree(node):
+        return jsonify({'error': '受文档保护的节点不能转让'}), 403
+    subtree_ids = _get_subtree_ids(node_id) if recursive else []
+    if subtree_ids:
+        descendants = Node.query.filter(Node.id.in_(subtree_ids)).all()
+        if any(_in_api_hidden_subtree(child) for child in descendants):
+            return jsonify({'error': '受文档保护的节点不能转让'}), 403
+
     # 如果文章内容加密，需要用当前所有者私钥解密，再用新所有者公钥重新加密
     # When encrypted, decrypt with the current owner's key and re-encrypt for the new owner
     if node.encrypted_key and node.content:
@@ -1690,7 +1800,6 @@ def transfer_node(node_id):
     # 递归转让子节点
     # Transfer descendants recursively
     if recursive:
-        subtree_ids = _get_subtree_ids(node_id)
         for sid in subtree_ids:
             child = Node.query.get(sid)
             if child and child.owner_id == current_user.id:

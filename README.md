@@ -133,9 +133,10 @@ cd ops-wiki
 - **所有者编辑面（Vditor IR）**：本地化 Vditor 3.10.8，懒加载；输入即渲染（标题、列表、任务、引用、代码块、表格、`$...$` / `$$...$$`、```` ```mermaid ````）；回车即新段落 / 列表项；表格单元格原地编辑；工具栏支持撤销/重做、标题、加粗/斜体/删除线、列表、任务、引用、代码、表格、链接、图片上传。
 - **只读面（分块渲染）**：非所有者逐块渲染 `marked → KaTeX → DOMPurify → Mermaid`，单块出错只影响该块并显示原始 Markdown；关键词高亮只在只读视图可用。
 - **保存**：`Ctrl/⌘+S` 立即保存；停止输入 1 分钟自动保存；标题栏直接改标题并同步侧栏；保存先提交当前编辑块。
+- **阅读位置**：按用户 + 文章记录滚动高度（`reading_position` 表）；切换文章先保存当前文章，加载完成后恢复目标文章位置，没有记录时回到顶部；手动滚动会取消挂起的恢复。
 - **密码锁定**（仅文章）：每次打开都需要密码，密码只存哈希；本次解锁不跨请求保留；锁定文章不进入语义索引，API 不可读。
-- **文档保护**（`node.api_hidden`）：右键菜单仅所有者可见；开启后节点与整棵子树对 API 隐藏 / 403 / 检索排除，Web 端不受影响。
-- **分享 / 批量授权 / 转让**：分享需对方已有 RSA 公钥（建号即生成）；批量授权支持递归子节点；转让对密文用新所有者公钥重加密；分享可发邮件通知（SMTP 未配置降级日志）。
+- **文档保护**（`node.api_hidden`，最高保密）：右键菜单仅所有者可见；开启后节点与整棵子树仅所有者可在 Web 界面查看，对 API 隐藏 / 403 / 标题与语义检索排除 / 索引事件排除，API 图片读取禁用；禁止分享 / 批量授权 / 转让，开启保护或移入受保护子树时自动收回历史授权。
+- **分享 / 批量授权 / 转让**：分享需对方已有 RSA 公钥（建号即生成）；批量授权支持递归子节点；转让对密文用新所有者公钥重加密；分享可发邮件通知（SMTP 未配置降级日志）；受保护子树一律拒绝（403）。
 - **图片**：粘贴 / 拖拽 / 工具栏统一走 `/api/images/upload`；魔数识别、单张 ≤20MB、`secrets` 随机命名；`/images/<file>` 需登录，SVG 直访附带 CSP sandbox。
 
 ### 文件导入与外链图片
@@ -148,7 +149,7 @@ cd ops-wiki
 
 ### 语义检索
 
-- 侧栏「语义」模式：自然语言查询，按余弦相似度返回节点标题、命中片段、距离与相似度分数，按权限过滤并排除锁定文章；API Key 调用额外排除文档保护子树。
+- 侧栏「语义」模式：自然语言查询，按余弦相似度返回节点标题、命中片段、距离与相似度分数，按权限过滤并排除锁定文章；受保护子树仅所有者可见，API Key 一律排除。
 - 索引：`sqlite-vec` 与业务数据同库；标题前缀 + 空行段落分块（目标 450 token、15% 重叠、上限 512）；1024 维归一化向量。
 - 增量：内容指纹（标题 + 明文 SHA-256）；保存 / 新建 / 改名 / 导入后后台线程异步重建（同节点合并任务），前端轮询 `GET /api/nodes/index-events` 显示 toast；删除节点同步清索引。
 - 批量 / 重建脚本：
@@ -165,7 +166,7 @@ cd ops-wiki
 - 每个账号建号即预置 `default` Key（含管理员）；库中只存 sha256 哈希与前缀，明文仅在创建（`manage_api_key.py create`）或 Web 端轮换时显示一次。
 - 请求头：`X-API-Key: owk_...` 或 `Authorization: Bearer owk_...`。
 - **全局只读**：携带 Key 的 `POST / PUT / DELETE / PATCH` 一律 403；只读守卫位于 `core/app.py::before_request`，不依赖路由。
-- 权限等价于所属用户：所有者 + 被授权节点；**不可读**：文档保护子树（列表隐藏、详情 403、标题/语义检索排除）、锁定文章（详情 403、检索排除）。
+- 权限等价于所属用户：所有者 + 被授权节点；**不可读**：文档保护子树（仅所有者可在界面查看；API 列表隐藏、详情 403、标题/语义检索与索引事件排除、图片读取 403）、锁定文章（详情 403、检索排除）。
 - Web 端「账号」弹窗查看前缀、重新生成并一次性复制（限流 5 次/小时）；任何接口不返回他人 Key。
 - 内置「API 使用说明」（账号菜单 → API 使用说明）：6 个 Tab（快速开始 / 文档树 / 节点详情 / 标题搜索 / 语义检索 / 辅助接口），含参数、字段、状态码与 curl / Python / Java 示例；唯一数据源 `web/static/api-docs.json`。
 
@@ -304,6 +305,7 @@ ops-wiki/
 | `user` | `id`, `email`(unique), `password_hash`, `nickname`, `is_active`, `is_admin`, `must_change_password`, `last_login_at`, `rsa_public_key`, `rsa_private_key`, `created_at` | 引导管理员是唯一允许 `email=''` 的账号 |
 | `node` | `id`, `parent_id`(FK self), `title`, `content`, `type`(`document`/`article`), `owner_id`, `encrypted_key`, `is_locked`, `lock_password_hash`, `api_hidden`, `sort_order`, `created_at`, `updated_at` | 同级 `(parent_id,title)` 唯一；article 内容为混合加密密文 |
 | `node_permission` | `id`, `node_id`, `grantor_id`, `grantee_id`, `is_active`, `created_at` | 授权 / 回收记录，`(node_id,grantee_id)` 唯一 |
+| `reading_position` | `id`, `user_id`, `node_id`, `scroll_top`, `updated_at` | 每用户每篇文章的阅读滚动高度，`(user_id,node_id)` 唯一 |
 | `api_key` | `id`, `user_id`, `name`, `key_hash`(sha256), `key_prefix`, `is_active`, `created_at`, `last_used_at`, `expires_at` | 只存哈希与前缀；`last_used_at` 最多每 60 秒刷新一次 |
 
 向量表（`services/vector_store.py`，与业务表同库）：
@@ -339,7 +341,8 @@ ops-wiki/
 |---|---|---|
 | POST | `/nodes` | 创建节点（仅自己的父节点下） |
 | GET | `/nodes` | 树或 `?flat=true` 扁平列表（补全授权祖先链；API 过滤保护子树） |
-| GET / PUT / DELETE | `/nodes/<id>` | 详情（锁定文章不返明文）/ 更新（内容加密、锁定、文档保护）/ 删除（含他人子节点拒绝，直接子节点上移） |
+| GET / PUT / DELETE | `/nodes/<id>` | 详情（含 `read_position`；锁定文章不返明文）/ 更新（内容加密、锁定、文档保护）/ 删除（含他人子节点拒绝，直接子节点上移） |
+| PUT | `/nodes/<id>/read-position` | 保存当前会话用户的阅读滚动高度（API Key 只读守卫拦截） |
 | POST | `/nodes/<id>/unlock` | 校验锁定密码，仅本次响应返回明文（限流 10/10min） |
 | PUT | `/nodes/<id>/move` | 单节点移动（防循环、仅自己父节点） |
 | POST | `/nodes/batch-move` | 多选批量移动（去重祖先、预检同名、防循环） |
@@ -347,10 +350,10 @@ ops-wiki/
 | GET | `/nodes/search` | 标题搜索（API 排除保护子树与锁定文章） |
 | GET | `/nodes/semantic-search` | 语义检索（限流 30/min；结果按权限过滤） |
 | GET | `/nodes/index-events` | 前端轮询向量重建事件（`?after=<seq>`） |
-| POST | `/nodes/<id>/share` | 分享给活跃用户 + 邮件通知 |
+| POST | `/nodes/<id>/share` | 分享给活跃用户 + 邮件通知（受保护子树 403） |
 | DELETE | `/nodes/<id>/share/<grantee_id>` | 取消分享 |
-| POST | `/nodes/batch-authorize` | 批量授权 / 撤销（支持 recursive） |
-| POST | `/nodes/<id>/transfer` | 转让所有权（密文重加密；支持 recursive） |
+| POST | `/nodes/batch-authorize` | 批量授权 / 撤销（支持 recursive；受保护子树授权 403） |
+| POST | `/nodes/<id>/transfer` | 转让所有权（密文重加密；支持 recursive；含受保护节点 403） |
 | POST | `/nodes/import/batch` | JSON 批量导入 |
 | POST | `/nodes/import/file` | 通用文件导入（按扩展名分流） |
 | POST | `/nodes/<parent_id>/import` | Markdown / 文本导入 |
@@ -394,7 +397,7 @@ ops-wiki/
 
 - `services/crypto.py`：AES-256-GCM 随机密钥加密内容，RSA-2048 OAEP-SHA256 包裹 AES 密钥；article 自动加密，document 明文；分享 / 转让重新包裹密钥。
 - 锁定文章：密码只存 werkzeug 哈希；每次打开需解锁（不跨请求保留）；索引器跳过锁定文章，API 详情 403、检索排除。
-- 文档保护：`_in_api_hidden_subtree()` 沿完整祖先链判断；列表过滤、详情 403、标题 / 语义检索排除；Web Session 不受影响。
+- 文档保护：`services/protection.py` 沿完整祖先链判断；受保护子树仅所有者可在 Web 界面访问，API 列表 / 详情 / 标题与语义检索 / 索引事件 / 图片全部隔离；开启保护或移入受保护子树会收回授权，且禁止分享 / 批量授权 / 转让。
 - 数据权限：创建 / 移动 / 批量导入 / 转让 / 删除校验所有者；删除含他人子节点拒绝；授权节点补全祖先链展示。
 
 ### 2. 安全基线

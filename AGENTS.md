@@ -45,10 +45,11 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 - 携带 API Key 的 `POST / PUT / DELETE / PATCH` 一律 `403 {"error": "API keys are read-only"}`。
 - `GET / HEAD / OPTIONS` 放行，权限按 Key 所属用户的节点权限过滤（所有者 + 被授权节点）。
 - **文档不可读范围（API 视角）：**
-  - 已开启**文档保护**（`node.api_hidden`）的节点及其整棵子树：列表隐藏、详情 403、标题/语义检索排除；
+  - 已开启**文档保护**（`node.api_hidden`）的节点及其整棵子树：列表隐藏、详情 403、标题/语义检索排除、索引事件与图片读取排除；
   - **锁定文章**：详情 403、标题/语义检索排除（语义索引本就跳过锁定文章）；
-  - Web 端（Session）不受以上限制，所有者仍可正常读写。
+  - Web 端（Session）：受保护子树**仅所有者**可在界面正常读写；非所有者即使有历史授权也不可见、不可读。
 - 文档保护开关：右键菜单「文档保护」（仅所有者可见），`PUT /api/nodes/{id}` `{"api_hidden": bool}`。
+- **文档保护（最高保密）约束**：`services/protection.py` 统一按完整祖先链判定；开启保护或移入受保护子树时自动收回该子树全部授权，启动时清理历史遗留授权；受保护子树禁止分享 / 批量授权 / 转让（递归转让不得包含受保护子节点），撤销授权仍放行。
 - **禁止**：删除守卫、给守卫开白名单、给 API Key 增加写能力、在守卫前提前返回。
 - **禁止**：明文 Key 落库、落日志、落前端、进 Git；校验失败与命中都不得泄露 Key 信息。
 
@@ -61,7 +62,8 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 5. 带 Key `GET /api/nodes/semantic-search?q=` → 不含受保护节点。
 6. 带 Key `POST/PUT/DELETE` 任意接口 → 403。
 7. 不带 Key `GET` → 401；带无效 Key → 401。
-8. Session 登录路径不受影响（登录后读写正常，受保护文档会话可读）。
+8. Session 登录路径不受影响：所有者可正常读写受保护文档；非所有者不可见、不可读（404 / 列表与检索排除）。
+9. 受保护节点（含受保护子树内节点）：分享、批量授权、转让一律 403；撤销授权仍允许。
 
 **每用户默认 Key（2026-12-10 起）：**
 
@@ -122,7 +124,8 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 
 ### 4.3 编辑器架构基线（2026-12-11 起：编辑面 Vditor，只读面分块）
 
-- **唯一存储格式仍是 Markdown**：`#markdown-editor` 是隐藏的源缓存；`WikiEditor.loadContent(nodeId, markdown, grantees, isOwner, locked, unlocked, title)` 的第 7 个参数是标题（4 处调用点必须同步）。
+- **唯一存储格式仍是 Markdown**：`#markdown-editor` 是隐藏的源缓存；`WikiEditor.loadContent(nodeId, markdown, grantees, isOwner, locked, unlocked, title, readPosition)` 的第 7 个参数是标题、第 8 个参数是阅读位置（外部 4 处调用点必须同步；内部刷新可省略，走本地缓存）。
+- **阅读位置**（`reading_position` 表，`(user_id, node_id)` 唯一）：持久化每用户每篇文章的滚动高度；`GET /api/nodes/{id}` 返回 `read_position`，`PUT /api/nodes/{id}/read-position` 仅 Web 会话可写（API Key 403）。切换文章前先 flush 当前文章，渲染完成后恢复到目标文章高度（无记录回 0），用户手动滚动立即取消异步恢复。
 - **块模型**：按空行切块（代码围栏、独立 `$$` 行内部不切）；`blocks[]` 即文档；`serializedContent()` 负责序列化（空块丢弃）。编辑器 DOM：`#doc-title-bar > #doc-title-input` + `#html-preview.block-stack > #block-list > .doc-block`。
 - **逐块渲染**：`marked → KaTeX 扩展 → DOMPurify → Mermaid`，统一入口 `paintBlock(el, md, html?)`；单块异常只降级该块（`.block-error`），**禁止**回退为整页重渲染。
 - **编辑面（所有者）= Vditor IR**：懒加载 `web/static/vendor/vditor/dist/index.min.js`（`cdn: '/static/vendor/vditor'`，禁止 CDN）；`getValue()` 是唯一内容源，`setValue()` 灌入；`input` 事件 → `markDirty` + 600ms 同步回隐藏的 `#markdown-editor`；`after` 回调前只缓存待灌入内容（初始化是异步的）。
@@ -167,6 +170,7 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 
 - ❌ 给 API Key 增加任何写能力或写白名单；移除/削弱只读守卫。
 - ❌ 让 API 读取受文档保护的节点/子树或锁定文章内容。
+- ❌ 允许受保护子树被分享 / 批量授权 / 转让，或让非所有者通过历史授权查看受保护内容。
 - ❌ 让 API 写入绕过 Web 界面（包括管理接口、导入接口、图片上传）。
 - ❌ 修改鉴权/守卫时引入匿名请求 500（守卫内只能用 `current_user.get_id()`，不能用 `.id`）。
 - ❌ 明文 Key 落库、落日志、进前端、进 Git。

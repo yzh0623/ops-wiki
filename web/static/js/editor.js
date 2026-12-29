@@ -27,6 +27,14 @@ const WikiEditor = (() => {
   let autoSaveTimer = null;    // 停止修改后自动保存的定时器 / timer that autosaves once editing stops
   let currentTitle = '';       // 当前标题（编辑区顶部） / the current title shown above the editor
 
+  // ─── 阅读位置 / Reading position ───
+  const readPositions = new Map();          // nodeId -> 最新本地滚动高度 / latest local scrollTop
+  const persistedReadPositions = new Map(); // nodeId -> 已回传/已确认的高度 / last persisted scrollTop
+  let readPositionSaveTimer = null;
+  let pendingReadPosition = null;           // { nodeId, scrollTop } / queued save
+  let scrollRestoreToken = 0;               // 取消过期的异步恢复 / invalidates stale restores
+  let restoringScroll = false;              // 恢复期间不记录滚动事件 / ignore programmatic scrolls
+
   // ─── 块模型 / Block model ───
   const blocks = [];           // 每块的 Markdown 原文 / raw Markdown per block
   let activeIndex = -1;        // 正在编辑的块下标（-1 表示没有） / index of the block being edited
@@ -1267,16 +1275,170 @@ const WikiEditor = (() => {
     }
   }
 
+  // ─── 阅读位置 / Reading position ───
+  // 每篇文章独立记录滚动高度：切换文章前保存当前文章，加载完成后恢复目标文章；
+  // 首次打开或没有记录时回到顶部。
+  // Reading position is stored per user + article: flush the old article on
+  // switch, restore the target one after render, and start at the top when none.
+  function getActiveScroller() {
+    if (richMode) {
+      return RICH_HOST ? RICH_HOST.querySelector('.vditor-ir > pre.vditor-reset') : null;
+    }
+    return BLOCK_STACK;
+  }
+
+  function canTrackScroll() {
+    return !!(currentNodeId && !(currentLocked && !unlockedViewing));
+  }
+
+  function captureCurrentScrollPosition(nodeId) {
+    if (!nodeId || nodeId !== currentNodeId) return null;
+    const scroller = getActiveScroller();
+    if (!canTrackScroll() || !scroller || scroller.clientHeight === 0) {
+      return readPositions.has(nodeId) ? readPositions.get(nodeId) : null;
+    }
+    const top = Math.max(0, Math.round(scroller.scrollTop || 0));
+    readPositions.set(nodeId, top);
+    return top;
+  }
+
+  function flushReadPosition(options = {}) {
+    if (readPositionSaveTimer) {
+      clearTimeout(readPositionSaveTimer);
+      readPositionSaveTimer = null;
+    }
+    let target = null;
+    if (options.nodeId != null) {
+      target = {
+        nodeId: options.nodeId,
+        scrollTop: options.scrollTop != null
+          ? options.scrollTop
+          : (readPositions.get(options.nodeId) || 0),
+      };
+      pendingReadPosition = null;
+    } else {
+      target = pendingReadPosition;
+      pendingReadPosition = null;
+    }
+    if (!target || !target.nodeId) return;
+    const top = Math.max(0, Math.round(Number(target.scrollTop) || 0));
+    if (persistedReadPositions.get(target.nodeId) === top) return;
+    // 先乐观记录，避免同一位置重复写入；失败时回滚以便下次重试
+    // Optimistically remember the value to avoid duplicate writes; roll back on failure
+    persistedReadPositions.set(target.nodeId, top);
+    fetch(`/api/nodes/${target.nodeId}/read-position`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scroll_top: top }),
+      keepalive: true,
+    }).catch(() => {
+      if (persistedReadPositions.get(target.nodeId) === top) {
+        persistedReadPositions.delete(target.nodeId);
+      }
+    });
+  }
+
+  function flushCurrentReadPosition() {
+    const nodeId = currentNodeId;
+    if (!nodeId) return;
+    const top = captureCurrentScrollPosition(nodeId);
+    if (top != null) flushReadPosition({ nodeId, scrollTop: top });
+  }
+
+  function scheduleReadPositionSave(nodeId, top) {
+    if (!nodeId) return;
+    pendingReadPosition = { nodeId, scrollTop: Math.max(0, Math.round(top)) };
+    if (readPositionSaveTimer) clearTimeout(readPositionSaveTimer);
+    readPositionSaveTimer = setTimeout(() => {
+      readPositionSaveTimer = null;
+      flushReadPosition();
+    }, 700);
+  }
+
+  function cancelScrollRestore() {
+    if (!restoringScroll) return;
+    scrollRestoreToken++;
+    restoringScroll = false;
+  }
+
+  function scheduleScrollRestore(nodeId, position) {
+    if (!nodeId || nodeId !== currentNodeId || !canTrackScroll()) return;
+    const desired = Math.max(0, Math.round(Number(position) || 0));
+    const token = ++scrollRestoreToken;
+    restoringScroll = true;
+    // 仅当容器还没出现、内容高度还不够（图片/图表尚未渲染）或落点未命中时才重试
+    // Retry only when the scroller is missing, content is still too short for
+    // the saved offset, or the target offset could not be reached yet
+    const retryDelays = [70, 180, 420, 850];
+    let attempt = 0;
+    const finish = () => {
+      if (token !== scrollRestoreToken) return;
+      restoringScroll = false;
+      updateScrollTopBtn();
+    };
+    const apply = () => {
+      if (token !== scrollRestoreToken || nodeId !== currentNodeId) return;
+      const scroller = getActiveScroller();
+      let satisfied = false;
+      if (scroller && scroller.clientHeight > 0) {
+        const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const next = Math.min(desired, max);
+        if (Math.abs((scroller.scrollTop || 0) - next) > 1) {
+          scroller.scrollTop = next;
+        }
+        const actual = Math.max(0, Math.round(scroller.scrollTop || 0));
+        readPositions.set(nodeId, actual);
+        satisfied = Math.abs(actual - desired) <= 1;
+      }
+      if (satisfied) {
+        finish();
+        return;
+      }
+      if (attempt < retryDelays.length) {
+        const delay = retryDelays[attempt++];
+        setTimeout(() => {
+          if (token !== scrollRestoreToken || nodeId !== currentNodeId) return;
+          requestAnimationFrame(apply);
+        }, delay);
+      } else {
+        finish();
+      }
+    };
+    requestAnimationFrame(apply);
+  }
+
+  function onEditorScroll(e) {
+    const scroller = getActiveScroller();
+    if (e && e.currentTarget && e.currentTarget !== scroller) return;
+    updateScrollTopBtn();
+    if (restoringScroll || !currentNodeId || !canTrackScroll()) return;
+    if (!scroller || scroller.clientHeight === 0) return;
+    const top = Math.max(0, Math.round(scroller.scrollTop || 0));
+    readPositions.set(currentNodeId, top);
+    scheduleReadPositionSave(currentNodeId, top);
+  }
+
+  function bindRichScrollListener() {
+    if (!RICH_HOST) return;
+    const scroller = RICH_HOST.querySelector('.vditor-ir > pre.vditor-reset');
+    if (!scroller || scroller.dataset.readPositionBound === '1') return;
+    scroller.dataset.readPositionBound = '1';
+    scroller.addEventListener('scroll', onEditorScroll, { passive: true });
+  }
+
   // ─── 回到顶部 / Back to top ───
   // 仅在滚动超过阈值后显示「回到顶部」按钮
   // Show the back-to-top button only after scrolling past a threshold
   function updateScrollTopBtn() {
     if (!BTN_SCROLL_TOP) return;
-    BTN_SCROLL_TOP.classList.toggle('is-visible', BLOCK_STACK.scrollTop > 120);
+    const scroller = getActiveScroller();
+    const top = scroller ? scroller.scrollTop : 0;
+    BTN_SCROLL_TOP.classList.toggle('is-visible', top > 120);
   }
 
   function scrollEditorToTop() {
-    BLOCK_STACK.scrollTo({ top: 0, behavior: 'smooth' });
+    const scroller = getActiveScroller();
+    if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
     updateScrollTopBtn();
   }
 
@@ -1423,6 +1585,7 @@ const WikiEditor = (() => {
       ensureVditor();
       setRichMarkdown(markdown || '');
     }).catch(() => {
+      restoringScroll = false;
       showToast(I18n.t('editor.richLoadFailed'), 'error');
     });
   }
@@ -1473,6 +1636,7 @@ const WikiEditor = (() => {
           pendingMarkdown = null;
           setRichMarkdown(md);
         }
+        bindRichScrollListener();
         watchRichEditorTailHeight();
         requestAnimationFrame(syncRichEditorTailHeight);
       },
@@ -1506,12 +1670,16 @@ const WikiEditor = (() => {
     MARKDOWN_SOURCE.value = markdown || '';
     setTimeout(() => { suppressVditorInput = false; }, 300);
     requestAnimationFrame(syncRichEditorTailHeight);
+    bindRichScrollListener();
+    scheduleScrollRestore(currentNodeId, readPositions.get(currentNodeId) || 0);
   }
 
   // 语言切换后重建编辑器（Vditor 的界面文案在初始化时确定）
   // Rebuild the editor after a language switch (Vditor fixes its copy at init)
   function rebuildVditorForLang() {
     if (!vditor || vditorLang === currentVditorLang()) return;
+    const currentTop = captureCurrentScrollPosition(currentNodeId);
+    if (currentTop != null) readPositions.set(currentNodeId, currentTop);
     const md = vditor.getValue();
     destroyVditor();
     ensureVditor();
@@ -1519,6 +1687,14 @@ const WikiEditor = (() => {
   }
 
   function showPlaceholder() {
+    flushCurrentReadPosition();
+    scrollRestoreToken++;
+    restoringScroll = false;
+    if (readPositionSaveTimer) {
+      clearTimeout(readPositionSaveTimer);
+      readPositionSaveTimer = null;
+    }
+    pendingReadPosition = null;
     currentNodeId = null;
     isDirty = false;
     isOwner = false;
@@ -1561,8 +1737,30 @@ const WikiEditor = (() => {
     }
   }
 
-  function loadContent(nodeId, markdown, grantees, ownerFlag, lockedFlag, unlockedFlag, title) {
+  function loadContent(nodeId, markdown, grantees, ownerFlag, lockedFlag, unlockedFlag, title, readPosition) {
+    // 切换前保存上一篇文章的阅读位置
+    // Flush the previous article's reading position before switching
+    flushCurrentReadPosition();
+
+    let targetReadPosition;
+    if (readPositions.has(nodeId)) {
+      targetReadPosition = readPositions.get(nodeId);
+    } else {
+      targetReadPosition = (typeof readPosition === 'number' && Number.isFinite(readPosition))
+        ? Math.max(0, Math.round(readPosition)) : 0;
+      readPositions.set(nodeId, targetReadPosition);
+    }
+    if (!persistedReadPositions.has(nodeId)) {
+      const serverPos = (typeof readPosition === 'number' && Number.isFinite(readPosition))
+        ? Math.max(0, Math.round(readPosition)) : targetReadPosition;
+      // 0 不预先视为“已保存”：首次打开后即使没滚动，切换/离开时也落一条记录
+      // Treat 0 as unsaved so opening an article with no scroll still records a row on switch/leave
+      if (serverPos > 0) persistedReadPositions.set(nodeId, serverPos);
+    }
+
     currentNodeId = nodeId;
+    scrollRestoreToken++;
+    restoringScroll = true;
     isDirty = false;
     isOwner = !!ownerFlag;
     currentLocked = !!lockedFlag;
@@ -1607,6 +1805,8 @@ const WikiEditor = (() => {
         LOCK_BTN.style.display = (isOwner && unlockedViewing) ? '' : 'none';
         updateLockButton(true, unlockedViewing);
       }
+      scrollRestoreToken++;
+      restoringScroll = false;
       updateScrollTopBtn();
       return;
     }
@@ -1649,6 +1849,7 @@ const WikiEditor = (() => {
       SHARE_BAR.innerHTML = '';
       BLOCK_LIST.classList.add('is-readonly');
       if (hlKeyword) highlightKeyword(hlKeyword, false, false);
+      scheduleScrollRestore(nodeId, targetReadPosition);
     }
 
     if (LOCK_BTN) {
@@ -1949,11 +2150,21 @@ const WikiEditor = (() => {
     BLOCK_STACK.addEventListener('click', onStackClick);
     BLOCK_STACK.addEventListener('paste', onStackPaste);
     initTitleInput();
-    BLOCK_STACK.addEventListener('scroll', updateScrollTopBtn);
+    BLOCK_STACK.addEventListener('scroll', onEditorScroll, { passive: true });
+    bindRichScrollListener();
+    // 用户一操作就取消挂起的滚动恢复，避免和手动滚动抢滚动条
+    // Cancel a pending restore as soon as the user starts scrolling manually
+    ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach((evt) => {
+      EDITOR_CONTAINER.addEventListener(evt, cancelScrollRestore, { passive: true });
+    });
     if (BTN_SCROLL_TOP) BTN_SCROLL_TOP.addEventListener('click', scrollEditorToTop);
     initMarkdownToolbar();
     initLockUI();
     window.addEventListener('resize', syncRichEditorTailHeight);
+    window.addEventListener('pagehide', flushCurrentReadPosition);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushCurrentReadPosition();
+    });
     watchRichEditorTailHeight();
   }
 

@@ -38,8 +38,8 @@
         {
           "type": "note",
           "body": {
-            "zh": "官方约束：带 Key 的 POST / PUT / DELETE / PATCH 一律 403，写入只能由用户在网页端完成。“文档保护”子树与锁定文章对 API 不可见、不可读，Web 端不受影响。",
-            "en": "Hard rule: any POST / PUT / DELETE / PATCH with a key returns 403 — writes only happen in the web UI. Protected subtrees and locked articles are invisible and unreadable through the API; the web UI is unaffected."
+            "zh": "官方约束：带 Key 的 POST / PUT / DELETE / PATCH 一律 403，写入只能由用户在网页端完成。“文档保护”属于最高保密：仅所有者在 Web 界面可查看，对 API 不可见、不可读，且不能转让或授权他人；锁定文章同样对 API 不可读。",
+            "en": "Hard rule: any POST / PUT / DELETE / PATCH with a key returns 403 — writes only happen in the web UI. Document protection is top-secret: protected subtrees are owner-only in the web UI, invisible and unreadable through the API, and cannot be transferred or granted to others; locked articles are also unreadable through the API."
           }
         },
         {
@@ -129,12 +129,13 @@
           "type": "code",
           "lang": "json",
           "title": { "zh": "响应示例", "en": "Example response" },
-          "body": "{\n  \"id\": 2,\n  \"title\": \"部署笔记\",\n  \"type\": \"article\",\n  \"parent_id\": 1,\n  \"owner_id\": 1,\n  \"content\": \"# 部署笔记\\n\\n正文内容（已解密）\",\n  \"is_owner\": true,\n  \"locked\": false,\n  \"unlocked\": false,\n  \"is_locked\": false,\n  \"api_hidden\": false,\n  \"grantees\": [ { \"id\": 3, \"nickname\": \"张三\" } ],\n  \"sort_order\": 1,\n  \"created_at\": \"2026-12-10T09:10:35.922264\",\n  \"updated_at\": \"2026-12-10T09:10:35.922268\"\n}"
+          "body": "{\n  \"id\": 2,\n  \"title\": \"部署笔记\",\n  \"type\": \"article\",\n  \"parent_id\": 1,\n  \"owner_id\": 1,\n  \"content\": \"# 部署笔记\\n\\n正文内容（已解密）\",\n  \"is_owner\": true,\n  \"locked\": false,\n  \"unlocked\": false,\n  \"is_locked\": false,\n  \"api_hidden\": false,\n  \"read_position\": 0,\n  \"grantees\": [ { \"id\": 3, \"nickname\": \"张三\" } ],\n  \"sort_order\": 1,\n  \"created_at\": \"2026-12-10T09:10:35.922264\",\n  \"updated_at\": \"2026-12-10T09:10:35.922268\"\n}"
         },
         {
           "type": "fields",
           "rows": [
             { "name": "content", "type": "string", "desc": { "zh": "Markdown 正文（服务端已用所有者私钥解密）；锁定文章为空字符串", "en": "Markdown body, decrypted server-side with the owner's private key; empty for locked articles" } },
+            { "name": "read_position", "type": "integer", "desc": { "zh": "当前用户在该节点的上次阅读滚动高度（像素，无记录为 0）", "en": "Caller's last reading scroll offset in pixels for this node (0 when absent)" } },
             { "name": "is_owner", "type": "boolean", "desc": { "zh": "Key 所属用户是否为该节点所有者", "en": "Whether the key owner owns this node" } },
             { "name": "locked / unlocked", "type": "boolean", "desc": { "zh": "是否启用密码锁 / 本次是否为临时解锁视图（API 场景下恒为 false）", "en": "Lock enabled / temporarily unlocked view (always false for API calls)" } },
             { "name": "grantees", "type": "array", "desc": { "zh": "被授权用户列表：[{id, nickname}]", "en": "Granted users: [{id, nickname}]" } },
