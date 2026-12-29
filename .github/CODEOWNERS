@@ -1,0 +1,9 @@
+# CODEOWNERS（GitHub 兼容文件；项目实际托管在 GitLab，主配置见仓库根目录 CODEOWNERS）
+# Owner：yzh0623@outlook.com
+
+*                       yzh0623@outlook.com
+/docs/                  yzh0623@outlook.com
+/specs/                 yzh0623@outlook.com
+/templates/             yzh0623@outlook.com
+/scripts/               yzh0623@outlook.com
+/.github/               yzh0623@outlook.com

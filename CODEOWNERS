@@ -1,0 +1,13 @@
+# GitLab CODEOWNERS
+# Owner：yuanzhenhui@paohe.cn
+# 说明：项目托管在 GitLab；若 GitLab 实例要求 @username 格式，请将下方 Owner 替换为对应账号用户名。
+
+*                       yuanzhenhui@paohe.cn
+docs/                   yuanzhenhui@paohe.cn
+specs/                  yuanzhenhui@paohe.cn
+templates/              yuanzhenhui@paohe.cn
+scripts/                yuanzhenhui@paohe.cn
+.github/                yuanzhenhui@paohe.cn
+deploy/                 yuanzhenhui@paohe.cn
+backend/                yuanzhenhui@paohe.cn
+frontend/               yuanzhenhui@paohe.cn
