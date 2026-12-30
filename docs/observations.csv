@@ -1,0 +1,3 @@
+id,first_seen,task_id,fingerprint,severity,occurrences,evidence,status,handled_by,rule_target
+OBS-001,2026-12-30,TASK-001,api-key-test-session-cookie,P2,1,tests/test_document_protection.py - session cookie masked API key auth in tests; use session-less client,closed,agent,test
+OBS-002,2026-12-30,TASK-002,font-cdn-download-timeout,P2,1,jsdelivr font download timed out; switched to official gstatic Noto Serif SC and local woff2 conversion,closed,agent,none

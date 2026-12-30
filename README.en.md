@@ -215,14 +215,22 @@ ops-wiki/
 ├── requirements.txt                # Linux / Windows deps (CPU PyTorch, --extra-index-url)
 ├── requirements-mac-arm.txt        # macOS Apple Silicon deps
 ├── README.md / README.en.md
-├── AGENTS.md / LICENSE
+├── AGENTS.md                       # developer / AI entry: reading order, workflow, red lines
+├── LICENSE
+├── docs/                           # project constitution / architecture / ADRs
+├── specs/                          # feature specs (NNN-slug: spec / plan / tasks)
+├── templates/                      # spec / plan / tasks / ADR templates
+├── pytest.ini                      # pytest config (testpaths=tests / pythonpath=src)
+├── tests/                          # pytest automated tests (isolated temp data dir)
 ├── scripts/
 │   ├── init_security_env.py        # create / complete .env (SECRET_KEY); stdlib only
 │   ├── download_model.py           # download embedding model to config dir, verify 1024-d
 │   ├── build_vectors.py            # full / incremental / single-node vector rebuild
 │   ├── manage_users.py             # list / create / reset-password CLI
 │   ├── manage_api_key.py           # create / list / revoke API keys CLI
-│   └── check_i18n.py               # Chinese/English consistency check
+│   ├── check_i18n.py               # Chinese/English consistency check
+│   ├── check_docs.py               # docs / links / ADRs / templates / observations / placeholder keys
+│   └── verify.sh                   # unified gate (docs + i18n + pytest + syntax + hygiene + local fonts)
 ├── src/ops_wiki/
 │   ├── __init__.py
 │   ├── core/
@@ -271,7 +279,7 @@ ops-wiki/
             ├── mermaid.min.js      # Mermaid diagrams
             ├── katex.min.js / katex.min.css
             ├── purify.min.js       # DOMPurify
-            └── fonts/              # KaTeX fonts
+            └── fonts/              # KaTeX fonts + Source Han Serif / Noto Serif SC (Regular/Bold woff2 + OFL)
 ```
 
 ### Startup flow (`run.sh` → `core/app.py`)
@@ -471,6 +479,29 @@ The app listens on `127.0.0.1` by default, which suits local use. To expose it:
 2. Set `OPS_WIKI_COOKIE_SECURE=1` in `.env` and keep `OPS_WIKI_ALLOW_REGISTRATION=0`.
 3. Use a long, unique password; set `OPS_WIKI_HSTS=1` and `OPS_WIKI_ALLOWED_ORIGINS` as needed.
 4. Keep `OPS_WIKI_TRUST_PROXY=1` behind a reverse proxy and ensure only the trusted proxy can reach the app port.
+
+## Documentation and collaboration
+
+The project follows a spec-driven constraint system where every rule has a single home:
+
+| Document | Contents |
+|---|---|
+| `AGENTS.md` | Entry point for developers / AI: reading order, workflow, commands, red-line quick reference |
+| `docs/constitution.md` | Project constitution: immutable boundaries, security / permission / account / editor / design / API docs baselines, regression matrix and red lines |
+| `docs/architecture.md` | Current architecture: modules, data model, auth and permissions, editor pipeline, semantic search, imports, operations |
+| `docs/adr/` | Architecture decision records (read-only API keys, encryption and protection, dual editor pipeline, ...) |
+| `specs/` | Feature specs: `spec.md` / `plan.md` / `tasks.md` (templates in `templates/`) |
+| `templates/` | spec / plan / tasks / ADR templates |
+| `docs/observations.csv` | Sanitized issue observation log and rule-promotion evidence (merged by `fingerprint`; `promoted` / `closed` records are kept) |
+| `.codebuddy/rules/` | Module-specific rules (local conventions only; the constitution remains the source of truth) |
+
+Verification gate:
+
+```bash
+./scripts/verify.sh                    # docs + i18n + pytest + syntax + repo hygiene + local font check
+./run.sh python -m pytest              # automated tests (isolated temp data dir)
+./run.sh python scripts/check_docs.py  # docs structure / links / ADRs / templates / placeholder keys
+```
 
 ## License
 

@@ -40,10 +40,10 @@ _APP_CSP = (
     "'sha256-kLMTdbP3pLQRHzI4AYMXim60x6usVWoGAc2ydjKVFcc=' "  # 图标包 / icon pack: icons/ant.js
     "'sha256-P3x3+5ZZ+a0Jm6wMRWn9tUY96AbOthF7BWTsryY1SA4=' "  # 中文语言包 / zh bundle: i18n/zh_CN.js
     "'sha256-QjQzPOH1fvSc/65ML5nIC/Jn2kC6DHQNkaNDFeSQMhQ='; "  # 英文语言包 / en bundle: i18n/en_US.js
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-    "font-src 'self' https://fonts.gstatic.com; "
+    "style-src 'self' 'unsafe-inline'; "
+    "font-src 'self'; "
     "img-src 'self' data: https:; "
-    "connect-src 'self' https://fonts.gstatic.com; "
+    "connect-src 'self'; "
     "object-src 'none'; "
     "base-uri 'self'; "
     "frame-ancestors 'none'; "

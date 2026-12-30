@@ -2,3 +2,12 @@
 __pycache__
 .DS_Store
 .env
+.env.*
+!.env.example
+.venv/
+data/
+.run/
+models/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

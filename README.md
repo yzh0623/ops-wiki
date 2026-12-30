@@ -215,14 +215,22 @@ ops-wiki/
 ├── requirements.txt                # Linux / Windows 依赖（含 CPU PyTorch，--extra-index-url）
 ├── requirements-mac-arm.txt        # macOS Apple Silicon 依赖
 ├── README.md / README.en.md
-├── AGENTS.md / LICENSE
+├── AGENTS.md                       # 开发 / AI 入口：阅读顺序、工作流、红线速查
+├── LICENSE
+├── docs/                           # 项目宪法 / 架构说明 / ADR
+├── specs/                          # 特性规格（NNN-slug: spec / plan / tasks）
+├── templates/                      # spec / plan / tasks / ADR 模板
+├── pytest.ini                      # pytest 配置（testpaths=tests / pythonpath=src）
+├── tests/                          # pytest 自动化测试（隔离临时数据目录）
 ├── scripts/
 │   ├── init_security_env.py        # 生成 / 补齐 .env（SECRET_KEY）；仅标准库
 │   ├── download_model.py           # 下载 embedding 模型到配置目录并校验 1024 维
 │   ├── build_vectors.py            # 全量 / 增量 / 单节点重建向量索引
 │   ├── manage_users.py             # 用户列表 / 创建 / 重置密码 CLI
 │   ├── manage_api_key.py           # API Key 创建 / 列表 / 吊销 CLI
-│   └── check_i18n.py               # 中英翻译一致性检查
+│   ├── check_i18n.py               # 中英翻译一致性检查
+│   ├── check_docs.py               # 文档体系 / 链接 / ADR / 模板 / 观察 CSV / 占位 Key 检查
+│   └── verify.sh                   # 统一验证入口（文档 + i18n + pytest + 语法 + 仓库卫生 + 本地字体）
 ├── src/ops_wiki/
 │   ├── __init__.py
 │   ├── core/
@@ -271,7 +279,7 @@ ops-wiki/
             ├── mermaid.min.js      # Mermaid 图表
             ├── katex.min.js / katex.min.css
             ├── purify.min.js       # DOMPurify
-            └── fonts/              # KaTeX 字体
+            └── fonts/              # KaTeX 字体 + 思源宋体 Noto Serif SC（Regular/Bold woff2 + OFL）
 ```
 
 ### 启动链路（`run.sh` → `core/app.py`）
@@ -471,6 +479,29 @@ done
 2. `.env` 设置 `OPS_WIKI_COOKIE_SECURE=1`，保持 `OPS_WIKI_ALLOW_REGISTRATION=0`。
 3. 使用长且唯一的密码；按需设置 `OPS_WIKI_HSTS=1`、`OPS_WIKI_ALLOWED_ORIGINS`。
 4. 反向代理后保持 `OPS_WIKI_TRUST_PROXY=1`，并确保只有可信代理能访问应用端口。
+
+## 文档与协作
+
+项目采用 Spec-Driven 的约束体系，代码之外的关键规则都有唯一归属：
+
+| 文档 | 内容 |
+|---|---|
+| `AGENTS.md` | 开发 / AI 入口：阅读顺序、工作流、命令与红线速查 |
+| `docs/constitution.md` | 项目宪法：不可变边界、安全 / 权限 / 账号 / 编辑器 / 设计 / API 文档基线、回归矩阵与红线 |
+| `docs/architecture.md` | 现行架构：模块职责、数据模型、鉴权授权、编辑器管线、语义检索、导入与运维 |
+| `docs/adr/` | 重大架构决策记录（只读 API Key、加密与文档保护、双编辑器管线等） |
+| `specs/` | 特性规格：`spec.md` / `plan.md` / `tasks.md`（模板见 `templates/`） |
+| `templates/` | spec / plan / tasks / ADR 模板 |
+| `docs/observations.csv` | 脱敏问题观察记录与规则晋升依据（按 `fingerprint` 归并，状态 `promoted` / `closed` 不删除） |
+| `.codebuddy/rules/` | 模块专用规则（只放局部约定，引用宪法正文） |
+
+验证门禁：
+
+```bash
+./scripts/verify.sh                    # 文档 + i18n + pytest + 语法 + 仓库卫生 + 本地字体检查
+./run.sh python -m pytest              # 自动化测试（隔离临时数据目录）
+./run.sh python scripts/check_docs.py  # 文档体系 / 链接 / ADR / 模板 / 占位 Key
+```
 
 ## 许可
 
