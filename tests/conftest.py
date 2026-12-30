@@ -26,6 +26,9 @@ os.environ['OPS_WIKI_COOKIE_SECURE'] = '0'
 os.environ['OPS_WIKI_EMBED_WARMUP'] = 'false'
 os.environ['OPS_WIKI_ALLOW_REGISTRATION'] = '0'
 os.environ['OPS_WIKI_TRUST_PROXY'] = '0'
+os.environ['OPS_WIKI_AI_REASONING_EFFORT'] = 'high'
+os.environ['OPS_WIKI_AI_CONTEXT_WINDOW'] = '1000000'
+os.environ['OPS_WIKI_AI_MAX_TOKENS'] = '4096'
 os.environ.pop('OPS_WIKI_SETUP_TOKEN', None)
 
 
@@ -39,6 +42,7 @@ def app():
 
 
 def _reset_limiters() -> None:
+    from ops_wiki.routes import ai as ai_routes
     from ops_wiki.routes import auth as auth_routes
     from ops_wiki.routes import views as views_routes
 
@@ -50,6 +54,7 @@ def _reset_limiters() -> None:
         auth_routes._KEY_ROTATE_LIMITER,
         views_routes._UNLOCK_LIMITER,
         views_routes._SEMANTIC_LIMITER,
+        ai_routes._AI_LIMITER,
     ):
         limiter.reset_all()
 
@@ -64,6 +69,7 @@ def reset_db(app):
         db.session.remove()
         db.session.execute(db.text('DELETE FROM reading_position'))
         db.session.execute(db.text('DELETE FROM node_permission'))
+        db.session.execute(db.text('DELETE FROM ai_provider_config'))
         db.session.execute(db.text('DELETE FROM api_key'))
         db.session.execute(db.text('DELETE FROM node'))
         db.session.execute(db.text('DELETE FROM user'))

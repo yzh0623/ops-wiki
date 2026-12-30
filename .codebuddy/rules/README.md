@@ -24,6 +24,7 @@
 | 前端 / i18n / API 文档 | [frontend-i18n.md](frontend-i18n.md) | `web/**`、`services/i18n.py`、`api-docs.json` |
 | 安全 / 账号 / 权限 | [security-accounts.md](security-accounts.md) | `core/app.py`、`routes/auth.py`、`routes/admin.py`、`services/security.py`、`api_key.py`、`users.py`、`crypto.py`、`protection.py` |
 | 文档 / 规格 / 规则治理 | [docs-governance.md](docs-governance.md) | `docs/**`、`specs/**`、`templates/**`、`AGENTS.md`、检查脚本 |
+| AI 配置 / 润色 / 校验 / 选中润色 | [ai-features.md](ai-features.md) | `routes/ai.py`、`services/ai_provider.py`、`services/web_search.py`、`web/static/js/ai.js`、`web/static/js/editor.js` AI 接口 |
 
 ## 规则变更
 

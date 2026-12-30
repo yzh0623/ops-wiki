@@ -78,6 +78,7 @@ const WikiEditor = (() => {
   const BTN_LOCK_SAVE = document.getElementById('btn-lock-save');
   const BTN_LOCK_UNLOCK = document.getElementById('btn-lock-unlock');
   const BTN_SCROLL_TOP = document.getElementById('btn-scroll-top');
+  const TOOLBAR_RIGHT = document.querySelector('#toolbar .toolbar-right');
 
   // 高亮搜索的匹配导航状态
   // Highlight search: match navigation state
@@ -1452,6 +1453,33 @@ const WikiEditor = (() => {
   let pendingMarkdown = null;
   let richMode = false;
   let richTailObserver = null;
+  let vditorControlsHost = null;
+
+  // 把 AI 工具条 / 锁定 / 保存提示移入 Vditor 工具栏右侧，收起外层工具栏行
+  // Dock AI toolbar, lock button and save indicator into the Vditor toolbar
+  function dockRichControls() {
+    if (!RICH_HOST) return;
+    const toolbar = RICH_HOST.querySelector('.vditor-toolbar');
+    if (!toolbar) return;
+    if (!vditorControlsHost || !vditorControlsHost.isConnected) {
+      vditorControlsHost = document.createElement('div');
+      vditorControlsHost.className = 'vditor-rich-controls';
+      toolbar.appendChild(vditorControlsHost);
+    }
+    [document.getElementById('ai-toolbar'), LOCK_BTN, SAVE_STATUS].forEach((el) => {
+      if (el) vditorControlsHost.appendChild(el);
+    });
+  }
+
+  function undockRichControls() {
+    [document.getElementById('ai-toolbar'), LOCK_BTN, SAVE_STATUS].forEach((el) => {
+      if (el && TOOLBAR_RIGHT) TOOLBAR_RIGHT.appendChild(el);
+    });
+    if (vditorControlsHost && vditorControlsHost.parentNode) {
+      vditorControlsHost.parentNode.removeChild(vditorControlsHost);
+    }
+    vditorControlsHost = null;
+  }
 
   // 编辑区末尾预留一屏可视高度的空白（Word 式滚动空间）：通过 CSS 变量驱动
   // 滚动容器末尾的 ::after 块，不写入 Markdown，保存时不会出现多余空行。
@@ -1464,7 +1492,9 @@ const WikiEditor = (() => {
     if (!scroller) return;
     const height = scroller.clientHeight;
     if (height > 0) {
-      scroller.style.setProperty('--editor-tail-height', height + 'px');
+      // 末尾留白只留半屏，让最后一段最多上移到可视区域中间，而不是顶到最上方
+      // Keep half a viewport of tail space so the last block can rise to the middle, not the very top
+      scroller.style.setProperty('--editor-tail-height', Math.round(height * 0.5) + 'px');
     }
   }
 
@@ -1631,6 +1661,7 @@ const WikiEditor = (() => {
       // Vditor initialises asynchronously; flush the pending Markdown afterwards
       after: () => {
         vditorReady = true;
+        dockRichControls();
         if (pendingMarkdown !== null) {
           const md = pendingMarkdown;
           pendingMarkdown = null;
@@ -1645,6 +1676,7 @@ const WikiEditor = (() => {
   }
 
   function destroyVditor() {
+    undockRichControls();
     if (!vditor) return;
     try { vditor.destroy(); } catch (_) {}
     vditor = null;
@@ -1669,6 +1701,7 @@ const WikiEditor = (() => {
     vditor.setValue(markdown || '', true);
     MARKDOWN_SOURCE.value = markdown || '';
     setTimeout(() => { suppressVditorInput = false; }, 300);
+    dockRichControls();
     requestAnimationFrame(syncRichEditorTailHeight);
     bindRichScrollListener();
     scheduleScrollRestore(currentNodeId, readPositions.get(currentNodeId) || 0);
@@ -1724,6 +1757,7 @@ const WikiEditor = (() => {
     resetSaveIndicator();
     clearAutoSaveTimer();
     updateScrollTopBtn();
+    notifyAiStateChange();
   }
 
   // 统一启用/禁用 Markdown 工具栏（含插入图片按钮）
@@ -1808,6 +1842,7 @@ const WikiEditor = (() => {
       scrollRestoreToken++;
       restoringScroll = false;
       updateScrollTopBtn();
+      notifyAiStateChange();
       return;
     }
 
@@ -1859,6 +1894,7 @@ const WikiEditor = (() => {
 
     if (isOwner) renderShareBar(grantees || []);
     updateScrollTopBtn();
+    notifyAiStateChange();
   }
 
   function renderShareBar(grantees) {
@@ -1884,6 +1920,113 @@ const WikiEditor = (() => {
       return value;
     }
     return serializedContent();
+  }
+
+  // ─── AI 辅助编辑接口（供 ai.js 使用）/ AI editing hooks for ai.js ───
+
+  function notifyAiStateChange() {
+    if (typeof AI !== 'undefined' && AI && typeof AI.onEditorStateChange === 'function') {
+      try { AI.onEditorStateChange(); } catch (_) {}
+    }
+  }
+
+  function getAiState() {
+    return {
+      nodeId: currentNodeId,
+      isOwner: !!isOwner,
+      locked: !!(currentLocked && !unlockedViewing),
+      title: currentTitle,
+    };
+  }
+
+  // 将 Markdown 渲染为经过消毒的 HTML（失败时返回转义文本）
+  // Render Markdown into sanitised HTML (falls back to escaped text on failure)
+  function renderMarkdownHtml(md) {
+    return renderBlockHtml(md);
+  }
+
+  // 只读渲染单个 AI 分屏块（marked + KaTeX + DOMPurify + Mermaid）
+  // Render one read-only AI split block through the existing safe pipeline
+  function renderReadonlyBlock(el, md) {
+    if (!el) return;
+    el.innerHTML = renderBlockHtml(md);
+    scheduleMermaidFor(el);
+  }
+
+  function setContentInternal(md, options = {}) {
+    const clean = String(md == null ? '' : md);
+    MARKDOWN_SOURCE.value = clean;
+    contentBackup = clean;
+    if (richMode && vditor) {
+      if (vditorReady) {
+        suppressVditorInput = true;
+        vditor.setValue(clean, true);
+        setTimeout(() => { suppressVditorInput = false; }, 300);
+        requestAnimationFrame(syncRichEditorTailHeight);
+        bindRichScrollListener();
+      } else {
+        pendingMarkdown = clean;
+      }
+    } else {
+      const parsed = splitIntoBlocks(clean);
+      blocks.length = 0;
+      parsed.forEach((b) => blocks.push(b));
+      renderAllBlocks();
+    }
+    if (!options.skipSave) isDirty = true;
+  }
+
+  // 把 AI 修订应用到指定原文块并自动保存
+  // Apply one AI-revised block to the original document and auto-save
+  async function applyAiBlock(index, newText) {
+    if (!canEdit() || (currentLocked && !unlockedViewing)) return false;
+    commitActive();
+    const parts = splitIntoBlocks(getContent());
+    if (!Number.isInteger(index) || index < 0 || index >= parts.length) return false;
+    parts[index] = String(newText == null ? '' : newText);
+    const next = parts.filter((b) => String(b || '').trim() !== '').join('\n\n');
+    setContentInternal(next);
+    return await performSave(false);
+  }
+
+  // 把全文校验的证据清单追加到文末并自动保存
+  // Append the verification evidence list to the end and auto-save
+  async function appendAiEvidence(markdown) {
+    if (!canEdit() || (currentLocked && !unlockedViewing)) return false;
+    const addition = String(markdown == null ? '' : markdown).trim();
+    if (!addition) return false;
+    commitActive();
+    const current = getContent().replace(/\s+$/, '');
+    setContentInternal(current ? current + '\n\n' + addition : addition);
+    return await performSave(false);
+  }
+
+  // 选中文本通过 DOM Range 替换后同步 Vditor 内容并保存
+  // Sync and save after a DOM Range selection replacement inside Vditor
+  async function notifyExternalAiEdit() {
+    if (!currentNodeId || !isOwner) return false;
+    if (richMode && vditor) {
+      MARKDOWN_SOURCE.value = vditor.getValue();
+    }
+    isDirty = true;
+    scheduleSourceSync();
+    return await performSave(false);
+  }
+
+  // 选区替换失败时回退：在 Markdown 源中替换首个匹配文本并保存
+  // Fallback when DOM replacement fails: replace the first match in Markdown and save
+  async function replaceSelectionFallback(selectedText, newText) {
+    if (!canEdit() || (currentLocked && !unlockedViewing)) return false;
+    const original = String(selectedText == null ? '' : selectedText);
+    if (!original) return false;
+    commitActive();
+    const md = getContent();
+    const pos = md.indexOf(original);
+    if (pos < 0) return false;
+    const next = md.slice(0, pos) + String(newText == null ? '' : newText)
+      + md.slice(pos + original.length);
+    setContentInternal(next);
+    return await performSave(false);
   }
 
   // ─── Password Lock（沿用旧逻辑，仅替换编辑器引用）───
@@ -2105,13 +2248,13 @@ const WikiEditor = (() => {
 
   async function performSave(isAuto) {
     const nodeId = currentNodeId;
-    if (!nodeId || !isOwner) return;
+    if (!nodeId || !isOwner) return false;
     // 提交正在编辑的块，保证保存的是最新内容
     // Commit the block being edited so the saved content is current
     commitActive();
     const content = getContent();
-    if (!content.trim()) return;            // 空白内容不保存 / nothing to save for empty content
-    if (isAuto && !isDirty) return;          // 自动保存：无改动则跳过 / autosave: skip when nothing changed
+    if (!content.trim()) return false;      // 空白内容不保存 / nothing to save for empty content
+    if (isAuto && !isDirty) return false;    // 自动保存：无改动则跳过 / autosave: skip when nothing changed
     try {
       const res = await fetch(`/api/nodes/${nodeId}`, {
         method: 'PUT',
@@ -2120,18 +2263,22 @@ const WikiEditor = (() => {
       });
       if (res.status === 403) {
         if (!isAuto) showToast(I18n.t('editor.noPermissionEdit'), 'error');
-        return;
+        return false;
       }
       if (res.ok) {
         isDirty = false;
         contentBackup = content;
         showSaveIndicator(isAuto ? I18n.t('editor.autosaved') : I18n.t('editor.saved'));
-      } else if (!isAuto) {
+        return true;
+      }
+      if (!isAuto) {
         const data = await res.json().catch(() => ({}));
         showToast(data.error || I18n.t('editor.saveFailed'), 'error');
       }
+      return false;
     } catch (e) {
       if (!isAuto) showToast(I18n.t('editor.saveFailedMsg', { msg: e.message }), 'error');
+      return false;
     }
   }
 
@@ -2199,7 +2346,22 @@ const WikiEditor = (() => {
     rebuildVditorForLang();
   });
 
-  return { showPlaceholder, loadContent, saveCurrentNode: performSave, isUnsaved, getCurrentNodeId };
+  return {
+    showPlaceholder,
+    loadContent,
+    saveCurrentNode: performSave,
+    isUnsaved,
+    getCurrentNodeId,
+    getContent,
+    splitBlocks: splitIntoBlocks,
+    getAiState,
+    renderMarkdownHtml,
+    renderReadonlyBlock,
+    applyAiBlock,
+    appendAiEvidence,
+    notifyExternalAiEdit,
+    replaceSelectionFallback,
+  };
 })();
 
 function showToast(message, type) {

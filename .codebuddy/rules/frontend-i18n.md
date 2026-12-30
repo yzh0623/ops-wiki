@@ -9,7 +9,7 @@
 |---|---|
 | SPA 壳 / 弹窗 / 顶栏 / toast | `web/templates/index.html` |
 | 设计令牌与全部样式 | `web/static/css/style.css` |
-| 前端模块 | `web/static/js/{i18n,auth,tree,semantic,images,api_docs,app}.js` |
+| 前端模块 | `web/static/js/{i18n,auth,editor,ai,tree,semantic,images,api_docs,app}.js` |
 | 后端翻译出口 | `src/ops_wiki/services/i18n.py`、`core/app.py::I18nJSONProvider` |
 | 只读 API 文档唯一数据源 | `web/static/api-docs.json`（6 个 group） |
 | 渲染器 | `web/static/js/api_docs.js`（不得写死接口文案） |

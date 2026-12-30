@@ -2,13 +2,14 @@
 
 [English](README.en.md) | 中文
 
-基于 **Flask 3 + SQLite（WAL）+ sqlite-vec** 的轻量级个人 / 团队知识库，单页应用、无前端构建步骤。提供树形文档、Markdown 富文本编辑（编辑面 Vditor IR / 只读面分块渲染）、文章级加密、分享与密码锁定、本地语义检索，以及面向机器调用方的**只读 API Key**。
+基于 **Flask 3 + SQLite（WAL）+ sqlite-vec** 的轻量级个人 / 团队知识库，单页应用、无前端构建步骤。提供树形文档、Markdown 富文本编辑（编辑面 Vditor IR / 只读面分块渲染）、文章级加密、分享与密码锁定、本地语义检索、AI 助手（全文润色 / 全文校验 / 选中文字润色），以及面向机器调用方的**只读 API Key**。
 
 - **零外部服务**：数据库、向量索引、图片、会话全部本地化，不需要 Redis / PostgreSQL / 向量数据库
 - **一键启动**：首次 `./run.sh start` 自动生成 `.env`、准备 Python 环境并启动服务
 - **配置集中**：用户只需编辑根目录 `.env`（模板 `.env.example`，首次自动生成）
 - **安全默认**：AES-256-GCM + RSA-2048 混合加密；API Key 全局只读；登录限流 / CSRF / CSP / DOMPurify / SSRF 防护
 - **中英双语**：界面、后端提示、分享邮件、内置 API 文档均支持中 / 英切换
+- **AI 助手**：每个账号可配置 OpenAI 兼容服务（URL / API Key / Model）；编辑区支持全文润色、全文校验（联网搜索 + `[E#]` 引用编码 + 证据清单）与选中文字 AI 润色
 
 ---
 
@@ -110,6 +111,9 @@ cd ops-wiki
 | `OPS_WIKI_MAX_UPLOAD_MB` | `64` | 请求体上限（MB） |
 | `OPS_WIKI_SESSION_HOURS` | `12` | 会话有效期（小时） |
 | `OPS_WIKI_MIN_PASSWORD_LENGTH` | `12` | 新密码最小长度 |
+| `OPS_WIKI_AI_REASONING_EFFORT` | `high` | AI 思考级别（low / medium / high）；留空则不传该参数 |
+| `OPS_WIKI_AI_CONTEXT_WINDOW` | `1000000` | 模型上下文窗口（tokens）；约束输入估算与 max_tokens 上限 |
+| `OPS_WIKI_AI_MAX_TOKENS` | `131072` | 最大输出 token（max_tokens），仅管理员配置，不暴露在界面 |
 | `OPS_WIKI_MAIL_SERVER` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_SENDER` | 空 / 587 | 分享邮件 SMTP；未配置时降级写日志 |
 | `LOG_DIR` | `./.run/logs` | 日志与 PID 目录 |
 | `PYTHON_BIN` / `CONDA_ENV` / `CONDA_BASE` | 自动探测 | 指定解释器或 conda 环境（`CONDA_ENV` 默认 `wiki`） |
@@ -138,6 +142,14 @@ cd ops-wiki
 - **文档保护**（`node.api_hidden`，最高保密）：右键菜单仅所有者可见；开启后节点与整棵子树仅所有者可在 Web 界面查看，对 API 隐藏 / 403 / 标题与语义检索排除 / 索引事件排除，API 图片读取禁用；禁止分享 / 批量授权 / 转让，开启保护或移入受保护子树时自动收回历史授权。
 - **分享 / 批量授权 / 转让**：分享需对方已有 RSA 公钥（建号即生成）；批量授权支持递归子节点；转让对密文用新所有者公钥重加密；分享可发邮件通知（SMTP 未配置降级日志）；受保护子树一律拒绝（403）。
 - **图片**：粘贴 / 拖拽 / 工具栏统一走 `/api/images/upload`；魔数识别、单张 ≤20MB、`secrets` 随机命名；`/images/<file>` 需登录，SVG 直访附带 CSP sandbox。
+
+### AI 助手（可选）
+
+- **AI 设置**：账号菜单 → AI 设置，按账号（租户）保存 `url`（OpenAI 兼容接口地址，如 `https://api.openai.com/v1`）、`apikey`、`model`。API Key 用账号 RSA 公钥加密存储且不回显明文；URL 仅允许 http/https 公网地址（禁止内网 / 本机）；`max_tokens`（`OPS_WIKI_AI_MAX_TOKENS`，默认 131072）、思考级别（`OPS_WIKI_AI_REASONING_EFFORT`，默认 `high`）与上下文窗口（`OPS_WIKI_AI_CONTEXT_WINDOW`，默认 1M）由管理员在 `.env` 配置，不在界面暴露。
+- **全文润色**：配置完成后富文本模式的 Vditor 工具栏右侧显示「全文润色」图标（外层工具栏整行隐藏，锁定与保存提示也在同一工具栏内）；点击后编辑区分屏（左原文 / 右润色结果），右侧流式逐块生成，每个段落块与原文对应块以虚线连接，块右下「取消 / 应用」；左右窗格滚动按比例同步；点击「应用」替换原文对应块并自动保存，取消移除块与虚线。
+- **全文校验**：LLM 拆解检索词 → 后端 Bing 网页搜索 → LLM 基于搜索结果流式修订；文中标注按首次引用重排的 `[E1]`、`[E2]`… 引用编码，文末证据清单块可应用 / 取消；交互同全文润色。
+- **选中文字 AI 润色**：在编辑区选中文字后右键「AI 润色」，结果以带阴影的云朵浮动气泡流式显示在**选区上方约两行文本高度处**（上方不足才回退下方），用虚线和箭头指向选区并以虚线框标出修改区域；气泡随内容增长、不遮挡选区且限制在编辑器可视区域内（topbar / Vditor toolbar 以下），随滚动跟随；「应用」替换选区并自动保存，取消 / Esc / 外部点击关闭。
+- AI 接口仅 Web 会话可用（API Key 一律 403）；仅文章所有者、未锁定文章可用；动作限流 10 次/分钟；AI 返回内容渲染前经 DOMPurify 消毒（缺失 fail closed）；全部 AI 动作支持 SSE 流式输出（`stream: true`）。
 
 ### 文件导入与外链图片
 
@@ -238,13 +250,16 @@ ops-wiki/
 │   │   ├── config.py               # .env 读取、路径解析、全部 Config 默认值
 │   │   └── extensions.py           # SQLAlchemy(db)、Flask-Login(login_manager) 实例
 │   ├── models/
-│   │   ├── __init__.py             # 导出 User / Node / NodePermission / ApiKey
-│   │   └── models.py               # 四张业务表的 SQLAlchemy 模型
+│   │   ├── __init__.py             # 导出 User / Node / NodePermission / ApiKey / AiProviderConfig
+│   │   └── models.py               # 业务表 SQLAlchemy 模型（含 AI 供应商配置）
 │   ├── routes/
 │   │   ├── auth.py                 # /api/auth：登录、注册、改密、资料、API Key 自助
 │   │   ├── admin.py                # /api/admin：用户管理
+│   │   ├── ai.py                   # /api/ai：AI 配置、润色、校验、选中文字润色
 │   │   └── views.py                # /api：节点、检索、导入、分享、转让、图片、外链任务
 │   └── services/
+│       ├── ai_provider.py          # 用户 AI 配置加密存取、OpenAI SDK 调用、引用重排
+│       ├── web_search.py           # Bing 网页搜索（超时 / 大小 / 公网校验 / 解析）
 │       ├── api_key.py              # Key 生成 / 提取 / 校验、默认 Key 预置与轮换
 │       ├── crypto.py               # RSA-2048 密钥对 + AES-256-GCM / RSA-OAEP 混合加密
 │       ├── users.py                # 统一建号 provision_user、DEFAULT_PASSWORD、邮箱校验
@@ -267,7 +282,8 @@ ops-wiki/
         ├── js/
         │   ├── i18n.js             # 中英字典、apply()、语言切换与订阅通知
         │   ├── auth.js             # 登录/注册、引导提示、强制改密、资料、API Key、账号下拉
-        │   ├── editor.js           # 块模型、Vditor IR 编辑面、只读渲染、锁定、保存/自动保存
+        │   ├── editor.js           # 块模型、Vditor IR 编辑面、只读渲染、锁定、保存/自动保存、AI 编辑接口
+        │   ├── ai.js               # AI 设置、分屏润色 / 校验、虚线映射、选区云朵气泡
         │   ├── tree.js             # 树渲染、手风琴、右键菜单、拖拽/批量移动、搜索、导入辅助
         │   ├── semantic.js         # 语义模式切换、DOMP 安全渲染、索引事件轮询 toast
         │   ├── images.js           # 「修复图片」后台任务触发与进度恢复
@@ -383,13 +399,24 @@ ops-wiki/
 | POST | `/users/<id>/approve` | 审批激活 |
 | POST | `/users/<id>/deactivate` | 停用（不能停自己，Session 与 Key 立即失效） |
 
+AI `/api/ai`（`routes/ai.py`，仅 Web 会话；API Key 一律 403）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/config` | 查看本人 AI 配置元信息（不返回 API Key 明文） |
+| PUT | `/config` | 保存 `url / apikey(留空保留) / model`（max_tokens 由 `.env` 配置） |
+| POST | `/polish` | 全文润色（分块返回原文 / 修订映射） |
+| POST | `/verify` | 全文校验（联网搜索 + `[E#]` 引用编码 + 证据清单） |
+| POST | `/polish-selection` | 选中文字润色 |
+
 其他（`core/app.py`、`routes/views.py`）：`GET /api/health`、`GET /robots.txt`、`GET /`（SPA）、`GET /images/<filename>`（需登录）、`/static/...`（Flask 静态目录）。
 
 ### 前端模块（`web/static/js/`）
 
-- `i18n.js`：中英字典（en/zh 各 286 key）、`apply()`、语言切换与订阅；初始化时扫描 `data-i18n*` 属性。
+- `i18n.js`：中英字典（en/zh 各 327 key）、`apply()`、语言切换与订阅；初始化时扫描 `data-i18n*` 属性。
 - `auth.js`：`Auth` 模块——登录 / 注册（复用弹窗，支持 `admin-create` 模式）、bootstrap 提示、强制改密、个人资料、API Key 展示与轮换、账号下拉、语言切换重渲染。
-- `editor.js`：`WikiEditor`——块模型（按空行切块）、Markdown 渲染管线（marked + KaTeX 扩展 + DOMPurify + Mermaid）、所有者 Vditor IR 懒加载挂载、只读逐块渲染、表格单元格编辑、粘贴、标题、锁定、图片上传 hook、高亮、自动保存（60s）与状态指示。
+- `editor.js`：`WikiEditor`——块模型（按空行切块）、Markdown 渲染管线（marked + KaTeX 扩展 + DOMPurify + Mermaid）、所有者 Vditor IR 懒加载挂载、只读逐块渲染、表格单元格编辑、粘贴、标题、锁定、图片上传 hook、高亮、自动保存（60s）、状态指示与 AI 编辑接口。
+- `ai.js`：`AI`——AI 设置弹窗、全文润色 / 校验分屏（原文 / 结果块、SVG 虚线映射、逐块应用 / 取消）、选中文字右键云朵气泡（随滚动跟随选区）。
 - `tree.js`：`Tree`——树渲染与手风琴、右键菜单、拖拽与多选批量移动、越界自动滚动、搜索、文档保护开关、批量导入辅助。
 - `semantic.js`：`SemanticSearch`——侧栏模式切换、安全的 DOM 渲染、语义查询、索引完成事件轮询 toast。
 - `images.js`：`ImageFix`——触发「修复图片」后台任务、进度轮询与页面刷新后恢复。

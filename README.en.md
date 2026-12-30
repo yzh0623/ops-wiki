@@ -2,13 +2,14 @@
 
 English | [中文](README.md)
 
-A lightweight personal / team knowledge base built on **Flask 3 + SQLite (WAL) + sqlite-vec**, with a single-page front end and no build step. It provides tree-structured documents, Markdown rich-text editing (Vditor IR for editing, block-by-block rendering for reading), article-level encryption, sharing and password locks, local semantic search, and **read-only API keys** for machine callers.
+A lightweight personal / team knowledge base built on **Flask 3 + SQLite (WAL) + sqlite-vec**, with a single-page front end and no build step. It provides tree-structured documents, Markdown rich-text editing (Vditor IR for editing, block-by-block rendering for reading), article-level encryption, sharing and password locks, local semantic search, AI assistant (full polish / full verification / selected-text polish), and **read-only API keys** for machine callers.
 
 - **Zero external services**: database, vector index, images and sessions are all local — no Redis, PostgreSQL or vector database
 - **One-command start**: the first `./run.sh start` generates `.env`, prepares Python and starts the service
 - **Centralised config**: edit only the project-root `.env` (template `.env.example`, auto-created on first run)
 - **Secure by default**: AES-256-GCM + RSA-2048 hybrid encryption; globally read-only API keys; login rate limits, CSRF, CSP, DOMPurify and SSRF protection
 - **Bilingual**: UI, backend messages, share emails and built-in API docs switch between Chinese and English
+- **AI assistant**: each account configures an OpenAI-compatible provider (URL / API key / model); editor offers full polish, full verification (web search + `[E#]` citations + evidence list) and selected-text polish
 
 ---
 
@@ -110,6 +111,9 @@ Config flow: `run.sh` sources `.env` for default resolution; `core/config.py::_l
 | `OPS_WIKI_MAX_UPLOAD_MB` | `64` | Request body limit (MB) |
 | `OPS_WIKI_SESSION_HOURS` | `12` | Session lifetime (hours) |
 | `OPS_WIKI_MIN_PASSWORD_LENGTH` | `12` | Minimum new password length |
+| `OPS_WIKI_AI_REASONING_EFFORT` | `high` | AI reasoning effort (low / medium / high); empty omits the parameter |
+| `OPS_WIKI_AI_CONTEXT_WINDOW` | `1000000` | Model context window (tokens); caps estimated input and max_tokens |
+| `OPS_WIKI_AI_MAX_TOKENS` | `131072` | Max output tokens (max_tokens), admin-only via .env, not shown in the UI |
 | `OPS_WIKI_MAIL_SERVER` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_SENDER` | empty / 587 | SMTP for share notifications; falls back to logging when unset |
 | `LOG_DIR` | `./.run/logs` | Log and PID directory |
 | `PYTHON_BIN` / `CONDA_ENV` / `CONDA_BASE` | auto-detected | Override interpreter or conda env (`CONDA_ENV` defaults to `wiki`) |
@@ -138,6 +142,14 @@ Config flow: `run.sh` sources `.env` for default resolution; `core/config.py::_l
 - **Document protection** (`node.api_hidden`, top secret): context-menu toggle for owners; the node and its entire subtree are owner-only in the web UI, hidden / 403 / excluded from title and semantic search / excluded from index events / image reads blocked for API clients; sharing, batch grants and transfers are rejected, and existing grants are revoked when protection is enabled or the node is moved into a protected subtree.
 - **Share / batch grant / transfer**: sharing needs the recipient's RSA public key (created with the account); batch grant supports recursion; transfer re-encrypts ciphertext with the new owner's public key; sharing sends an email when SMTP is configured (logs otherwise); protected subtrees are rejected with 403.
 - **Images**: paste / drag / toolbar upload all go through `/api/images/upload`; magic-byte validation, 20MB per image, `secrets`-based random names; `/images/<file>` requires login and direct SVG visits get a sandbox CSP.
+
+### AI assistant (optional)
+
+- **AI settings**: Account menu → AI settings saves per account (tenant): `url` (OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`), `apikey`, `model`. The API key is encrypted with the user's RSA public key and never returned in plaintext; URLs must be public http/https (private/local hosts rejected); `max_tokens` (`OPS_WIKI_AI_MAX_TOKENS`, default 131072), reasoning effort (`OPS_WIKI_AI_REASONING_EFFORT`, default `high`) and context window (`OPS_WIKI_AI_CONTEXT_WINDOW`, default 1M) are administrator-only `.env` settings with no UI control.
+- **Full polish**: once configured, a polish icon appears in the Vditor toolbar on the right (the outer toolbar row is hidden in rich mode; lock and save indicator are docked there too). The editor splits into original (left) and polished result (right), streamed block by block, with dashed connectors between matching paragraphs and Cancel / Apply on each result block. Both panes scroll in sync proportionally. Apply replaces the original block and auto-saves; Cancel removes the block and its connector.
+- **Full verification**: the LLM decomposes search queries → backend Bing web search → LLM revises in a stream based on results; inline `[E1]`, `[E2]`… citation codes are reordered by first appearance and an evidence list block is appended at the end (same Apply / Cancel interaction).
+- **Selected-text AI polish**: select text in the editor and right-click → "AI polish"; the result streams into a shadowed cloud-style floating bubble placed about two text lines above the selection (falls back below only when there is no room), with a dashed connector and arrow pointing at the selection plus a dashed outline marking the target region. The bubble grows with content, avoids covering the selection, stays below the topbar / Vditor toolbar and follows the selection on scroll. Apply replaces the selection and auto-saves; Cancel / Esc / outside click closes it.
+- AI endpoints are web-session only (API keys get 403); only owners of unlocked articles can use them; actions are rate-limited to 10/min; AI output is rendered only after DOMPurify sanitisation (fail closed); all AI actions support SSE streaming (`stream: true`).
 
 ### File import and remote images
 
@@ -238,13 +250,16 @@ ops-wiki/
 │   │   ├── config.py               # .env loading, path resolution, all Config defaults
 │   │   └── extensions.py           # SQLAlchemy(db), Flask-Login(login_manager) instances
 │   ├── models/
-│   │   ├── __init__.py             # exports User / Node / NodePermission / ApiKey
-│   │   └── models.py               # SQLAlchemy models for the four business tables
+│   │   ├── __init__.py             # exports User / Node / NodePermission / ApiKey / AiProviderConfig
+│   │   └── models.py               # SQLAlchemy business models (incl. AI provider config)
 │   ├── routes/
 │   │   ├── auth.py                 # /api/auth: login, register, password, profile, own API key
 │   │   ├── admin.py                # /api/admin: user management
+│   │   ├── ai.py                   # /api/ai: AI config, polish, verify, selection polish
 │   │   └── views.py                # /api: nodes, search, import, share, transfer, images, image job
 │   └── services/
+│       ├── ai_provider.py          # per-user encrypted AI config, OpenAI SDK calls, citation ordering
+│       ├── web_search.py           # Bing web search (timeout / size / public-host / parser)
 │       ├── api_key.py              # key generation / extraction / verification, default key + rotation
 │       ├── crypto.py               # RSA-2048 keys + AES-256-GCM / RSA-OAEP hybrid encryption
 │       ├── users.py                # provision_user, DEFAULT_PASSWORD, email validation
@@ -267,7 +282,8 @@ ops-wiki/
         ├── js/
         │   ├── i18n.js             # zh/en dictionaries, apply(), language switch + subscriptions
         │   ├── auth.js             # login/register, bootstrap hint, forced change, profile, API key, account menu
-        │   ├── editor.js           # block model, Vditor IR editing, read-only rendering, lock, save/autosave
+        │   ├── editor.js           # block model, Vditor IR editing, read-only rendering, lock, save/autosave, AI hooks
+        │   ├── ai.js               # AI settings, split polish / verify, dashed connectors, selection bubble
         │   ├── tree.js             # tree render, accordion, context menu, drag/batch move, search, import helpers
         │   ├── semantic.js         # semantic mode switch, DOM-safe rendering, index-event toast polling
         │   ├── images.js           # "Fix images" background job trigger and progress resume
@@ -383,13 +399,24 @@ Admin `/api/admin` (`routes/admin.py`, all `@admin_required`):
 | POST | `/users/<id>/approve` | Approve / activate |
 | POST | `/users/<id>/deactivate` | Deactivate (cannot deactivate self; session + key die immediately) |
 
+AI `/api/ai` (`routes/ai.py`, web session only; API keys always get 403):
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/config` | Own AI config metadata (never returns the API key plaintext) |
+| PUT | `/config` | Save `url / apikey (blank keeps saved) / model` (max_tokens comes from .env) |
+| POST | `/polish` | Full polish (block-based original / revised mapping) |
+| POST | `/verify` | Full verification (web search + `[E#]` citations + evidence list) |
+| POST | `/polish-selection` | Selected-text polish |
+
 Other (`core/app.py`, `routes/views.py`): `GET /api/health`, `GET /robots.txt`, `GET /` (SPA), `GET /images/<filename>` (login required), `/static/...` (Flask static dir).
 
 ### Frontend modules (`web/static/js/`)
 
-- `i18n.js`: Chinese/English dictionaries (286 keys each), `apply()`, language switch + subscriptions; scans `data-i18n*` attributes on init.
+- `i18n.js`: Chinese/English dictionaries (327 keys each), `apply()`, language switch + subscriptions; scans `data-i18n*` attributes on init.
 - `auth.js`: `Auth` — login / register (reused dialog, including `admin-create` mode), bootstrap hint, forced password change, profile, API key display and rotation, account dropdown, re-render on language switch.
-- `editor.js`: `WikiEditor` — block model (split on blank lines), Markdown pipeline (marked + KaTeX extension + DOMPurify + Mermaid), owner Vditor IR lazy mount, read-only block rendering, table cell editing, paste, title, lock, image upload hook, highlighting, 60s autosave and status indicator.
+- `editor.js`: `WikiEditor` — block model (split on blank lines), Markdown pipeline (marked + KaTeX extension + DOMPurify + Mermaid), owner Vditor IR lazy mount, read-only block rendering, table cell editing, paste, title, lock, image upload hook, highlighting, 60s autosave, status indicator and AI editing hooks.
+- `ai.js`: `AI` — AI settings dialog, full polish / verify split view (original / result blocks, SVG dashed connectors, per-block Apply / Cancel), selected-text right-click cloud bubble following the selection on scroll.
 - `tree.js`: `Tree` — tree rendering and accordion, context menu, drag + multi-select batch move, edge auto-scroll, search, document-protection toggle, batch import helpers.
 - `semantic.js`: `SemanticSearch` — sidebar mode switch, DOM-safe rendering, semantic queries, index-event toast polling.
 - `images.js`: `ImageFix` — trigger the "Fix images" background job, poll progress and resume after reload.

@@ -71,7 +71,7 @@ gunicorn (1 worker, 8 gthreads, wsgi:app)
    ├── Flask app (create_app)
    │     ├── before_request 全局守卫（只读 / 强制改密 / 同源）
    │     ├── after_request 安全响应头
-   │     ├── /api/auth  /api  /api/admin
+   │     ├── /api/auth  /api  /api/admin  /api/ai
    │     └── /images/<file>（需登录）
    ├── SQLite WAL: <DATA_DIR>/db/wiki.sqlite
    │     ├── 业务表 (user/node/node_permission/reading_position/api_key)
@@ -97,7 +97,9 @@ gunicorn (1 worker, 8 gthreads, wsgi:app)
 | Embedding 模型下载 | Hugging Face（或 `--mirror`） | **仅 `./run.sh model` 初始化阶段**；运行时不再联网 | `scripts/download_model.py` |
 | 依赖安装 | PyPI / `download.pytorch.org` | **仅环境初始化阶段** | `requirements.txt`、`run.sh` |
 | `.doc` 转换 | 本机 LibreOffice headless | 本地子进程（非网络） | `routes/views.py::_convert_with_libreoffice` |
-| 支付 / 统计 / 遥测 / LLM API | 无 | 当前不涉及；新增须负责人审批 | — |
+| AI 供应商（每用户配置） | 用户配置的 OpenAI 兼容 `url`（`ai_provider_config`） | **用户触发的第三方调用**（润色 / 校验 / 选中润色）；Web 会话、所有者未锁定节点、10/min；API Key RSA 加密存储不回显；URL 禁止内网 / 本机 | `services/ai_provider.py`、`routes/ai.py`、`web/static/js/ai.js` |
+| 互联网搜索（全文校验） | `https://cn.bing.com/search` | **用户触发的外部请求**：LLM 检索词 → 抓取公开结果（仅标题 / URL / 摘要；超时 (5,15)、响应 ≤1.5MB、公网主机校验） | `services/web_search.py` |
+| 支付 / 统计 / 遥测 / 其他 LLM API | 无 | 除已登记的 AI 供应商与 Bing 搜索外不涉及；新增须负责人审批 | — |
 
 ### 2.2 运行平台、部署与预算事实
 
@@ -143,13 +145,16 @@ ops-wiki/
 │   │   ├── config.py             # .env 读取、路径解析、Config 默认值
 │   │   └── extensions.py         # db、login_manager
 │   ├── models/
-│   │   ├── __init__.py           # 导出 User / Node / NodePermission / ReadingPosition / ApiKey
+│   │   ├── __init__.py           # 导出 User / Node / NodePermission / ReadingPosition / ApiKey / AiProviderConfig
 │   │   └── models.py             # SQLAlchemy 模型
 │   ├── routes/
 │   │   ├── auth.py               # /api/auth：登录/注册/改密/资料/API Key 自助
 │   │   ├── admin.py              # /api/admin：用户管理
+│   │   ├── ai.py                 # /api/ai：AI 配置 / 润色 / 校验 / 选中润色
 │   │   └── views.py              # /api：节点/检索/导入/分享/转让/图片/任务
 │   └── services/
+│       ├── ai_provider.py        # 用户 AI 配置加密存取、OpenAI SDK 调用、引用重排
+│       ├── web_search.py         # Bing 网页搜索（超时/大小/公网校验/解析）
 │       ├── api_key.py            # Key 生成/提取/校验、默认 Key、轮换
 │       ├── crypto.py             # RSA-2048 + AES-256-GCM / RSA-OAEP 混合加密
 │       ├── users.py              # provision_user、DEFAULT_PASSWORD、邮箱校验
@@ -170,7 +175,7 @@ ops-wiki/
     └── static/
         ├── api-docs.json         # 只读 API 文档唯一数据源（中英双语，6 group）
         ├── css/style.css         # Ink & Paper 令牌与全部样式
-        ├── js/                   # i18n/auth/editor/tree/semantic/images/api_docs/app + marked
+        ├── js/                   # i18n/auth/editor/ai/tree/semantic/images/api_docs/app + marked
         └── vendor/               # vditor 3.10.8 / mermaid / katex / purify / fonts
 ```
 
@@ -181,10 +186,10 @@ ops-wiki/
 | 项 | 清单 / 事实 | 证据 |
 |---|---|---|
 | 入口 | `run.sh`（启动 / 环境 / 模型 / 解释器）、`wsgi.py`（gunicorn `wsgi:app`）、`web/templates/index.html`（SPA 壳）、`scripts/*.py`（运维 / 检索 / 检查） | 仓库根目录、`scripts/` |
-| 运行时依赖 | `requirements.txt`（Flask / gunicorn / SQLAlchemy / cryptography / requests / sqlite-vec / python-docx / openpyxl / torch / transformers / huggingface_hub）；`requirements-mac-arm.txt`（macOS ARM） | `requirements.txt` |
+| 运行时依赖 | `requirements.txt`（Flask / gunicorn / SQLAlchemy / cryptography / requests / sqlite-vec / python-docx / openpyxl / torch / transformers / huggingface_hub / openai / pytest）；`requirements-mac-arm.txt`（macOS ARM） | `requirements.txt` |
 | 前端依赖（本地 vendor） | Vditor 3.10.8、marked、KaTeX、DOMPurify、Mermaid、KaTeX 字体、思源宋体 Noto Serif SC（Regular/Bold woff2 + OFL.txt） | `web/static/vendor/`、`web/static/js/marked.min.js` |
 | 模块清单 | 后端 `core/models/routes/services` + 前端 `web/static/js/*` + 测试 `tests/*` | 本节目录树与模块表 |
-| 自动化测试 | `tests/` pytest 套件（隔离临时数据目录）：`test_api_key_readonly`、`test_accounts`、`test_document_protection`、`test_core_security`、`test_crypto`；由 `scripts/verify.sh` 自动运行 | `pytest.ini`、`tests/`、`scripts/verify.sh` |
+| 自动化测试 | `tests/` pytest 套件（隔离临时数据目录）：`test_api_key_readonly`、`test_accounts`、`test_document_protection`、`test_core_security`、`test_crypto`、`test_ai`、`test_web_search`；由 `scripts/verify.sh` 自动运行 | `pytest.ini`、`tests/`、`scripts/verify.sh` |
 
 - **测试边界 / 缺口**：当前自动化覆盖核心安全、账号、文档保护 / 锁定、阅读位置、CSP / 本地字体与加密工具；尚无浏览器 E2E 与 embedding 模型推理测试。新功能按宪法 §14.3 先建立失败测试或验收证据，优先把可复用测试加入 `tests/`。
 
@@ -205,6 +210,8 @@ ops-wiki/
 | `index_node` / `source_hash` | `services/indexer.py` | 单篇索引与内容指纹 |
 | `embed_documents` / `embed_query` / `embedding_available` | `services/embedding.py` | 向量编码与可用性 |
 | `localize_markdown` / `localize_one` | `services/remote_images.py` | 外链图片本地化 |
+| `get_config` / `save_config` / `public_config` / `polish_blocks` / `verify_blocks` / `polish_selection` | `services/ai_provider.py` | 用户 AI 配置、OpenAI SDK 调用、引用重排 |
+| `search_web` / `parse_bing_html` | `services/web_search.py` | Bing 搜索与结果解析 |
 | `I18nJSONProvider` | `services/i18n.py` | JSON 出口翻译 |
 
 ---
@@ -220,7 +227,7 @@ ops-wiki/
    - 加载 `Config`；按 `OPS_WIKI_TRUST_PROXY`（默认开）套 `ProxyFix(x_for=1, x_proto=1, x_host=1, x_port=0)`；
    - 注册 `/api/health`、`/robots.txt`、413 处理、`I18nJSONProvider`、`/images/<filename>`；
    - 初始化 `db` / `login_manager`，挂 `user_loader`（停用即失效）与 API Key `request_loader`；
-   - 注册蓝图：`auth_bp(/api/auth)`、`views_bp(/api)`、`admin_bp(/api/admin)`；
+   - 注册蓝图：`auth_bp(/api/auth)`、`views_bp(/api)`、`admin_bp(/api/admin)`、`ai_bp(/api/ai)`；
    - 应用上下文内依次执行：`db.create_all()` → `_migrate_schema()` → `revoke_grants_in_protected_subtrees()` → `_bootstrap_admin()` → `_init_vector_schema()`（全部幂等）；
    - `EMBED_WARMUP=true` 时由后台线程预热 embedding 模型。
 5. 每个 SQLite 连接注册事件：`PRAGMA foreign_keys=ON` 并加载 `sqlite-vec`（失败仅告警）。
@@ -260,6 +267,7 @@ ops-wiki/
 | `node_permission` | `id`, `node_id`(FK CASCADE), `grantor_id`(FK user), `grantee_id`(FK user), `is_active`, `created_at` | unique `(node_id, grantee_id)`；索引 `(node_id, grantee_id)` | 授权 / 回收记录；`is_active=True` 为有效 |
 | `reading_position` | `id`, `user_id`(FK CASCADE), `node_id`(FK CASCADE), `scroll_top`, `updated_at` | unique `(user_id, node_id)` | 每用户每篇文章的滚动高度 |
 | `api_key` | `id`, `user_id`(FK CASCADE), `name`, `key_hash`(sha256, unique), `key_prefix`, `is_active`, `created_at`, `last_used_at`, `expires_at` | `key_hash` unique / index | 只存哈希与前缀；`last_used_at` 最多每 60 秒刷新一次；过期时间可选 |
+| `ai_provider_config` | `id`, `user_id`(FK CASCADE, unique), `url`, `api_key_ciphertext`, `api_key_wrapped`, `model`, `max_tokens`, `updated_at` | `user_id` unique / index | 每用户（租户）一条 AI 供应商配置；API Key 用用户 RSA 公钥加密（密文 + 包裹 AES key），不回显明文；`max_tokens` 列保留兼容，实际值始终来自 `.env` 的 `OPS_WIKI_AI_MAX_TOKENS` |
 
 ### 5.2 向量表（`services/vector_store.py`，同库）
 
@@ -291,6 +299,7 @@ ops-wiki/
    - 校验：`sha256(plain)` 查找 `api_key` → `is_active` → 未过期 → 所属用户存在且 `is_active`；
    - 有效则 `last_used_at` 限频更新（>60s 才写库）；
    - 无效返回 None（最终未登录 401），不泄露 Key 是否存在 / 失效原因。
+3. **AI 接口（`/api/ai/*`）**：仅 Web Session 可用；API Key 一律 403（含 GET `/api/ai/config`）；动作接口校验节点属于当前用户且未锁定（`routes/ai.py`）。
 
 ### 6.2 访问权限判定（`routes/views.py::_can_access`）
 
@@ -410,7 +419,8 @@ AES key   ──RSA-2048 OAEP-SHA256(owner.rsa_public_key)────▶ encryp
 |---|---|---|
 | `i18n.js` | `I18n` | 中英字典、`apply()`、语言切换与订阅；初始化扫描 `data-i18n*` |
 | `auth.js` | `Auth` | 登录 / 注册、bootstrap 提示、强制改密、资料、API Key 展示与轮换、账号下拉 |
-| `editor.js` | `WikiEditor` | 块模型、Vditor IR 编辑面、只读分块渲染、锁定、阅读位置、保存 / 自动保存 |
+| `editor.js` | `WikiEditor` | 块模型、Vditor IR 编辑面、只读分块渲染、锁定、阅读位置、保存 / 自动保存、AI 编辑接口 |
+| `ai.js` | `AI` | AI 设置、全文润色 / 校验分屏、虚线映射、逐块应用 / 取消、选区云朵气泡 |
 | `tree.js` | `Tree` | 树渲染、手风琴、右键菜单、拖拽 / 批量移动、搜索、文档保护开关、导入辅助 |
 | `semantic.js` | `SemanticSearch` | 侧栏模式切换、语义查询、索引事件轮询 toast |
 | `images.js` | `ImageFix` | 「修复图片」后台任务触发、进度轮询、刷新后恢复 |
@@ -470,11 +480,24 @@ markdown block
 - 锁定文章打开：`loadContent(..., locked=true, unlocked=false)` 显示 `#lock-overlay`；解锁成功后 `loadContent(..., true, true, ...)` 展示内容，`unlockedViewing=true` 仅当前视图有效。
 - 非所有者：`isOwner=false` 时无 Vditor、无标题编辑、`#block-list.is-readonly`、`#readonly-badge` 显示、块不可编辑。
 
-### 9.8 编辑区布局
+### 9.8 AI 辅助编辑（`web/static/js/ai.js` + `routes/ai.py`）
+
+- **AI 设置**：账号菜单 `#btn-ai-settings` → 弹窗保存 `url / apikey / model`（`PUT /api/ai/config`；`max_tokens`、`reasoning_effort`、上下文窗口仅由 `.env` 配置，不提供界面输入）；`GET` 只返回 `configured / url / model / max_tokens(有效默认值) / has_apikey / updated_at / context_window`，不返回明文 Key。
+- **工具条按钮**：`#ai-toolbar` 的「全文润色」「全文校验」均为纯 SVG 图标按钮（无中文/文字标签，仅保留 `aria-label`；外层 `#toolbar` 整行隐藏），仅在 AI 配置完整且当前文章为所有者、未锁定时显示（`AI.onEditorStateChange` 在 `loadContent` / `showPlaceholder` 触发）。`editor.js::dockRichControls()` 把 `#ai-toolbar`、`#btn-lock`、`#save-status` 移入 `.vditor-toolbar` 右侧 `.vditor-rich-controls`；`destroyVditor()` 时 `undockRichControls()` 还原，语言切换 / 重建后重新 dock。
+- **分屏等高**：`#ai-split-view` 使用 CSS Grid（`minmax(0,1fr) 1px minmax(0,1fr)` + 单行 `minmax(0,1fr)`），两侧 `.ai-pane-header` 固定 38px、`.ai-blocks` 等高滚动；左右窗格滚动按比例双向同步（70ms 防循环窗口）。
+- **全文分屏（`#ai-split-view`）**：
+  - `WikiEditor.splitBlocks(getContent())` 得到原始块；请求 `POST /api/ai/polish` 或 `/verify` 携带 `{node_id, blocks, stream:true}`，后端返回 SSE（`status / block_start / delta / block_end / evidence / done / error`）；不支持流式时自动回退 JSON 响应；
+  - 左窗格 `.ai-left-block[data-index]` 用 `WikiEditor.renderReadonlyBlock`（marked + KaTeX + DOMPurify + Mermaid）渲染原文；右窗格 `.ai-result-block[data-index]` 流式增量渲染修订块（`.is-streaming` 光标），`block_end` 后加右下「取消 / 应用」；校验模式额外渲染证据清单块（`data-type="evidence"`）；
+  - 左右窗格滚动按比例双向同步（`syncScrollBetween`，70ms 防循环忽略窗口）；SVG `#ai-dashes` 根据左右块 `getBoundingClientRect()` 绘制虚线曲线（滚动 / resize / 流式渲染后重算）；
+  - 应用段落调用 `WikiEditor.applyAiBlock(index, revised)`（替换原文该块 → 更新隐藏源 / Vditor → `performSave(false)` 自动保存）；应用证据清单调用 `appendAiEvidence(evidenceMarkdown)`；取消仅移除右侧块与虚线；全部处理完或点击退出关闭分屏（`AbortController` 中止流）。
+- **选中文字 AI 润色**：在 `#vditor-editor` 内选中非空文本后右键 → `#ai-selection-menu`「AI 润色」；捕获 `Range.cloneRange()` 与选中文本，请求 `POST /api/ai/polish-selection` `stream:true`；结果展示在 `position: fixed` 的 `.ai-selection-bubble`（圆角气泡 + `--shadow-lg` 阴影，无左侧小圆思考装饰；z-index 900 低于 overlay / context），基于 Range `getClientRects()` 合并锚点定位：**默认位于选区上方约两行文本高度处**（空间不足时才回退下方），限制在 topbar / Vditor toolbar 底部与编辑器容器范围内，选区滚出可视区时隐藏；独立 SVG `.ai-bubble-connector`（z-index 899）从气泡底部/顶部绘制虚线连接至选区，并以箭头指向选区、虚线矩形描边选区；内容流式增长时气泡随内容增高（`max-height:55vh`）并实时重排；应用使用 Range / `execCommand('insertText')` 替换并调用 `WikiEditor.notifyExternalAiEdit()` 同步保存，失败回退 `replaceSelectionFallback()`；取消 / `Esc` / 外部点击关闭并 abort 流。
+- **安全**：AI 返回内容统一经 `WikiEditor.renderMarkdownHtml` / `renderReadonlyBlock`（DOMPurify fail closed）；AI 接口仅 Web 会话，API Key 一律 403；配置按 `user_id` 隔离，Key 用 RSA 混合加密存储。
+
+### 9.9 编辑区布局
 
 - `.rich-editor` flex 占满标题栏以下剩余视口高度；滚动容器 `pre.vditor-reset` 满高、`padding-bottom` 留白、隐藏滚动条、聚焦 / 选区保持纸面透明。
 - Vditor 工具栏与标题 / 正文同宽（880px 居中）。
-- 尾部预留一屏高度空白（CSS 变量 `--editor-tail-height` 驱动 `::after`，不写入 Markdown）。
+- 尾部预留**半屏高度**空白（CSS 变量 `--editor-tail-height` 为 `clientHeight * 0.5`，驱动 `::after`，不写入 Markdown），让最后一段最多上移到可视区域中间而非顶到最上方。
 - Toast 固定顶栏下方。
 
 ---
@@ -631,7 +654,19 @@ markdown block
 | POST | `/users/{id}/approve` | 审批激活 |
 | POST | `/users/{id}/deactivate` | 停用（不能停自己；Session 与 Key 立即失效） |
 
-### 13.4 其他
+### 13.4 AI `/api/ai`（`routes/ai.py`，仅 Web 会话；API Key 一律 403）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/config` | 本人 AI 配置元信息（不返回明文 API Key；含 `context_window`） |
+| PUT | `/config` | 保存 `url / apikey(留空保留) / model`；URL 仅 http/https 且禁止内网 / 本机；`max_tokens` 由 `.env` 的 `OPS_WIKI_AI_MAX_TOKENS`（默认 131072，且 ≤ 上下文窗口）决定 |
+| POST | `/polish` | 全文润色：`{node_id, blocks}` → JSON `{items:[{index, original, revised}]}`；`stream:true` 时 SSE |
+| POST | `/verify` | 全文校验：LLM 检索词 → Bing 搜索 → 修订 + `[E#]` 引用 → JSON `{items, evidence, evidence_markdown}`；`stream:true` 时 SSE |
+| POST | `/polish-selection` | 选中文字润色：`{node_id, text}` → JSON `{text}`；`stream:true` 时 SSE |
+
+> 所有动作接口校验所有者 / 未锁定、每用户限流 10/min（429 + Retry-After）、输入预算受上下文窗口约束；错误统一中文消息经 i18n 翻译；SSE 事件类型 `status/block_start/delta/block_end/evidence/done/error`；**不属于只读 API 文档范围**。
+
+### 13.5 其他
 
 - `GET /api/health`（健康检查）、`GET /robots.txt`（Disallow 全部）、`GET /`（SPA）、`GET /images/<filename>`（需登录；SVG sandbox CSP；API Key 403）、`/static/*`（本地资源）。
 - **只读 API 契约**：`GET/HEAD/OPTIONS` 放行；权限等价于 Key 所属用户；受保护子树与锁定文章按宪法 §2.3 不可读；详细参数 / 响应 / 示例以 `web/static/api-docs.json` 为唯一数据源。
@@ -648,6 +683,7 @@ markdown block
 | 语义检索 | `OPS_WIKI_EMBED_MODEL`（空→`<DATA_DIR>/models/embedding`）、`OPS_WIKI_EMBED_REPO`（`Qwen/Qwen3-Embedding-0.6B`）、`OPS_WIKI_EMBED_DEVICE`（`cpu`）、`OPS_WIKI_EMBED_DTYPE`（`fp32`）、`OPS_WIKI_EMBED_WARMUP`（`true`）、`OPS_WIKI_EMBED_BATCH`（`16`）、`OPS_WIKI_EMBED_THREADS`（`4`） |
 | 安全 / 会话 | `OPS_WIKI_COOKIE_SECURE`（示例 `0` / 代码默认 `1`）、`OPS_WIKI_ALLOW_REGISTRATION`（`0`）、`OPS_WIKI_SETUP_TOKEN`（空）、`OPS_WIKI_TRUST_PROXY`（`1`）、`OPS_WIKI_ALLOWED_ORIGINS`（空）、`OPS_WIKI_HSTS`（`0`）、`OPS_WIKI_MAX_UPLOAD_MB`（`64`）、`OPS_WIKI_SESSION_HOURS`（`12`）、`OPS_WIKI_MIN_PASSWORD_LENGTH`（`12`） |
 | 邮件 | `OPS_WIKI_MAIL_SERVER` / `_PORT`(587) / `_USERNAME` / `_PASSWORD` / `_SENDER`（未配置降级日志） |
+| AI 助手 | `OPS_WIKI_AI_REASONING_EFFORT`（`high`，空则不传）、`OPS_WIKI_AI_CONTEXT_WINDOW`（`1000000` tokens，约束输入估算与 max_tokens 上限）、`OPS_WIKI_AI_MAX_TOKENS`（`131072`，最大输出 token，仅管理员配置） |
 | 运行 | `LOG_DIR`（`./.run/logs`）、`PYTHON_BIN` / `CONDA_ENV` / `CONDA_BASE`（自动探测） |
 
 配置读取链路：`run.sh` 加载 `.env`；`core/config.py::_load_env_file()` 使用 `os.environ.setdefault`，支持 `OPS_WIKI_ENV_FILE` 指向测试文件；相对路径按项目根解析。
@@ -704,7 +740,7 @@ done
 | `scripts/check_i18n.py` | JS 残留中文、HTML i18n key、en/zh 对齐、后端 `error` / `message` 覆盖（含 f-string 与动态拼接）、模板字符串误用 |
 | 回归矩阵 | 见 [constitution.md](constitution.md) 第 11 节：守卫 / 鉴权 / 文档保护 9 项 curl、账号闭环、编辑器消毒与阅读位置、API 文档 6 Tab、语义检索权限过滤、导入 / SSRF |
 
-- **自动化测试现状**：`tests/` 下已有 pytest 自动化测试（20 项），覆盖只读 API Key、账号闭环、文档保护 / 锁定文章、阅读位置、CSP / 本地字体、混合加密、基础安全头与同源校验；测试使用临时 `OPS_WIKI_DATA_DIR` 与临时 `OPS_WIKI_ENV_FILE`，不读取 `.env` / 生产数据；`./scripts/verify.sh` 自动运行。缺口：尚无浏览器 E2E 与 embedding 模型推理测试。
+- **自动化测试现状**：`tests/` 下已有 pytest 自动化测试（35 项），覆盖只读 API Key、账号闭环、文档保护 / 锁定文章、阅读位置、CSP / 本地字体、混合加密、基础安全头与同源校验，以及 AI 配置加密 / 租户隔离 / 权限 / 润色 / 校验引用重排 / 流式 SSE / reasoning_effort / 上下文窗口 / 限流与 Bing 解析；测试使用临时 `OPS_WIKI_DATA_DIR` 与临时 `OPS_WIKI_ENV_FILE`，不读取 `.env` / 生产数据；AI 与搜索均 mock，不访问外部服务；`./scripts/verify.sh` 自动运行。缺口：尚无浏览器 E2E 与 embedding 模型推理测试。
 - **验证纪律**：验证结果必须来自实际执行；失败 / 跳过必须如实记录，禁止伪造。
 
 ---
@@ -719,7 +755,7 @@ done
 - **无多租户 / 组织隔离**：权限模型为单实例内的所有者 + 节点授权 + 管理员。
 - **非目标领域**：语音、会话、面试记录不进入本项目（宪法红线）。
 - **客户数据 / 支付**：当前不涉及客户 / CRM / 交易数据与支付接口；如未来需要，先更新宪法 + spec + 合规评估（宪法 §13.3）。
-- **外部依赖边界**：运行时外部网络请求仅剩可选 SMTP 与用户触发的远程图片下载；字体（思源宋体 / Noto Serif SC）已本地 vendor，无外部字体请求；模型与依赖仅在初始化阶段下载（宪法 §13.2）。新增第三方调用需审批。
+- **外部依赖边界**：运行时外部网络请求为可选 SMTP、用户触发的外链图片下载、用户配置的 AI 供应商推理接口（OpenAI SDK）以及全文校验的 Bing 网页搜索；字体（思源宋体 / Noto Serif SC）已本地 vendor，无外部字体请求；模型与依赖仅在初始化阶段下载（宪法 §13.2）。新增第三方调用需审批。
 - **历史遗留**：`README.md` / `README.en.md` 中作者机器示例路径属历史文档，不要求随手改。
 
 ---
@@ -739,3 +775,4 @@ done
 | [0009](adr/0009-vibe-coding-governance.md) | Vibe Coding 治理、规则晋升、功能拆分与问题观察 |
 | [0010](adr/0010-local-source-han-serif-fonts.md) | 本地化思源宋体并移除 Google Fonts 运行时请求 |
 | [0011](adr/0011-automated-tests.md) | 引入 pytest 自动化测试与本地验证门禁 |
+| [0012](adr/0012-ai-provider-polish-verify.md) | 用户级 AI 供应商配置与全文润色 / 校验 / 选中文字润色（含流式 / 工具栏 / 气泡迭代） |

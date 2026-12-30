@@ -1,7 +1,7 @@
 # AGENTS.md —— ops-wiki 开发入口
 
 > **冲突顺序**：用户当前指令 > [docs/constitution.md](docs/constitution.md)（项目宪法） > 本文件 > [docs/architecture.md](docs/architecture.md) / ADR / 模板 > 现有代码。
-> **修订**：2026-12-30（增补 Vibe Coding 治理；确认预算 / CODEOWNERS 审批 / 不修改 GitLab；引入 pytest 自动化测试与本地思源宋体；完整条文见宪法 §13–§14）。
+> **修订**：2026-12-30（增补 Vibe Coding 治理；引入 pytest 自动化测试、本地思源宋体；新增用户级 AI 供应商与全文润色 / 校验 / 选中润色；完整条文见宪法 §13–§14）。
 > **说明**：本文件只做导航与工作流约定，**不再承载大段规范正文**；任何约束冲突以宪法为准。
 
 ---
@@ -16,7 +16,7 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 
 **项目事实速览（详见宪法 §13）**
 
-- **本地存储**：SQLite（业务 + 向量）、图片、本地 embedding、前端依赖与字体（思源宋体 Noto Serif SC）全部本地化；**第三方 / 外部调用**仅：可选 SMTP 邮件、外链图片下载、模型 / 依赖下载（仅初始化阶段）。运行时无 Google Fonts / 外部字体请求；不涉及客户数据、支付、统计 / 遥测 / LLM API。
+- **本地存储**：SQLite（业务 + 向量）、图片、本地 embedding、前端依赖与字体（思源宋体 Noto Serif SC）全部本地化；**第三方 / 外部调用**仅：可选 SMTP 邮件、外链图片下载、模型 / 依赖下载（仅初始化阶段）、用户配置的 AI 供应商接口（OpenAI SDK）、全文校验的 Bing 网页搜索。运行时无 Google Fonts / 外部字体请求；不涉及客户数据、支付、统计 / 遥测 / 其他 LLM API。
 - **生产环境**：涉及。当前生产 `0.0.0.0:5100`、`OPS_WIKI_DATA_DIR=/home/ubuntu/prod/data/ops-wiki`；生产数据与密钥默认禁止 AI 读取。
 - **平台 / 部署 / 预算**：Linux 单机 + `./run.sh`（gunicorn 单 worker 8 线程）；**暂时没有预算上限**（负责人 2026-12-30 确认），新增付费资源仍须审批；不修改 GitLab 任何配置（无 GitLab CI / 分支保护 / 部署审批）。
 - **审批 / 需要人批准的动作**：审批人按根目录 `CODEOWNERS`。生产部署 / 不可逆数据 / 权限安全变更 / 依赖升级 / 第三方接入 / 付费 / 读取密钥或生产数据 / 修改长期规则 / 合并受保护分支须负责人批准（spec / PR 记录），见宪法 §13.5 审批矩阵。
@@ -52,6 +52,7 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 - **编辑器**：Markdown 唯一存储格式；所有者 = 本地 Vditor 3.10.8 IR（禁止 CDN，懒加载）；非所有者 = 逐块渲染（`marked → KaTeX → DOMPurify → Mermaid`，单块降级，禁止整页重渲染）；CSP 三个 sha256 哈希不得移除 / 改 `unsafe-inline`；阅读位置仅 Web 可写。见宪法 §6。
 - **前端与国际化**：Ink & Paper 令牌禁止硬编码色值；顶栏仅语言胶囊 + 账号下拉（不得平铺按钮）；文案走 i18n，中英同步并通过 `check_i18n.py`；Toast 固定顶栏下方；字体统一为本地 vendor 思源宋体（Noto Serif SC），禁止 Google Fonts / 外部字体域名，CSP `font-src 'self'`。见宪法 §7、§13.2。
 - **API 文档**：只登记只读接口；唯一数据源 `web/static/api-docs.json`；`api_docs.js` 不写死文案；示例 Key 只用 `owk_your_key_here`。见宪法 §7.5。
+- **AI 功能**：`/api/ai/*` 仅 Web 会话可用，API Key 一律拒绝；AI 供应商配置按用户隔离，API Key 用 RSA 公钥加密存储且不回显明文；AI URL 必须 http/https 公网地址（禁止内网/本机）；仅节点所有者且未锁定文章可用；动作限流 10/min；LLM 输出渲染必须经 DOMPurify fail closed。见宪法 §13.2、§10。
 - **读取与证据**：只读当前任务所需文件与真实证据；禁止读取 `.env`、密钥、生产数据库 / 数据目录、客户数据、备份与无关目录（除非用户当次明确批准并脱敏）；每条架构事实标注文件依据，无依据写「架构提案 / 待验证」。见宪法 §14.1。
 - **规则与观察**：同一 `fingerprint` 归并；P0/P1 立即处理，P2/P3 累计 ≥3 次达阈值；达阈值后 AI 只生成「修改建议」，由负责人审批，不得直接改规则；处理完标 `promoted` / `closed`，不删除记录；去向映射见宪法 §14.2。见宪法 §14.4。
 - **红线清单**：见宪法 §10（违反即拒绝合并 / 回滚）。
@@ -169,3 +170,5 @@ ops-wiki 是**知识与长期记忆的唯一真相源**：账号体系、权限�
 | 2.0 | 2026-12-29 | 拆分为 `docs/constitution.md`、`docs/architecture.md`、`docs/adr/`、`specs/`、`templates/`；本文件收敛为入口与工作流 |
 | 2.1 | 2026-12-30 | 增补项目事实速览、读取边界与证据、规则晋升与问题观察、拆分功能循环与审批速查 |
 | 2.2 | 2026-12-30 | 确认预算无上限 / 审批按 CODEOWNERS / 不修改 GitLab；加入 pytest 自动化测试；字体改为本地思源宋体、移除 Google Fonts |
+| 2.3 | 2026-12-30 | 新增用户级 AI 供应商配置与全文润色 / 全文校验 / 选中文字 AI 润色（OpenAI SDK + Bing 搜索 + 加密 Key + DOMPurify） |
+| 2.3.1 | 2026-12-30 | AI 体验迭代：reasoning_effort / 上下文窗口配置化、SSE 流式输出、工具栏图标移入 Vditor、分栏同步滚动、气泡边界与增长修复 |

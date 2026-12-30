@@ -184,3 +184,32 @@ class ApiKey(db.Model):
 
     def __repr__(self) -> str:
         return f'<ApiKey {self.key_prefix}… user={self.user_id}>'
+
+
+# 每个用户（租户）的 AI 供应商配置：URL / 加密 API Key / 模型 / 最大输出 token
+# Per-user (tenant) AI provider configuration: URL, encrypted API key, model and max tokens
+class AiProviderConfig(db.Model):
+
+    __tablename__ = 'ai_provider_config'
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey('user.id', ondelete='CASCADE'),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    url = db.Column(db.String(500), nullable=False, default='')
+    # API Key 用用户 RSA 公钥混合加密：密文 + 被包裹的 AES 密钥
+    # API key encrypted with the user's RSA public key: ciphertext + wrapped AES key
+    api_key_ciphertext = db.Column(db.Text, nullable=False, default='')
+    api_key_wrapped = db.Column(db.Text, nullable=False, default='')
+    model = db.Column(db.String(200), nullable=False, default='')
+    max_tokens = db.Column(db.Integer, nullable=False, default=4096)
+    updated_at = db.Column(
+        db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+    def __repr__(self) -> str:
+        return f'<AiProviderConfig user={self.user_id} model={self.model}>'

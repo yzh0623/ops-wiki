@@ -168,6 +168,27 @@ class Config:
     # Hard token cap per chunk; anything longer is truncated
     EMBED_MAX_TOKENS = 512
 
+    # ---- AI 助手（可选）/ AI assistant (optional) ----
+    # 思考级别（reasoning_effort，留空则不传该参数；默认 high）
+    # Reasoning effort (passed as reasoning_effort when non-empty; default high)
+    AI_REASONING_EFFORT = os.environ.get('OPS_WIKI_AI_REASONING_EFFORT', 'high').strip()
+    # 模型上下文窗口（tokens）：限制输入估算与 max_tokens 上限（默认 1M）
+    # Model context window (tokens): caps estimated input and max_tokens (default 1M)
+    try:
+        AI_CONTEXT_WINDOW = int(
+            os.environ.get('OPS_WIKI_AI_CONTEXT_WINDOW', '1000000')
+        )
+    except (TypeError, ValueError):
+        AI_CONTEXT_WINDOW = 1000000
+    # 最大输出 token（max_tokens）；仅由 .env 配置，不在界面暴露（默认 131072）
+    # Max output tokens (max_tokens); configured only via .env, no UI field (default 131072)
+    try:
+        AI_MAX_TOKENS = int(
+            os.environ.get('OPS_WIKI_AI_MAX_TOKENS', '131072')
+        )
+    except (TypeError, ValueError):
+        AI_MAX_TOKENS = 131072
+
     # ---- 邮件通知（可选；全部留空时只写日志）----
     # ---- Mail notifications (optional; logging only when left empty) ----
     MAIL_SERVER = os.environ.get('OPS_WIKI_MAIL_SERVER', '').strip()

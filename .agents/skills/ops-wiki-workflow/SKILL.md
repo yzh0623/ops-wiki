@@ -63,6 +63,7 @@ description: Use when changing ops-wiki code, documentation, interfaces, permiss
 - 编辑器：Markdown 唯一存储；编辑面 Vditor IR；只读面逐块渲染且单块降级，禁止整页回退；CSP 三个 sha256 哈希不可移除。
 - 前端：Ink & Paper 令牌；顶栏仅语言胶囊 + 账号下拉；文案 i18n 中英同步。
 - 文档：只读接口以 `web/static/api-docs.json` 为准；不得宣称写能力；示例 Key 只能是 `owk_your_key_here`。
+- AI：`/api/ai/*` 仅 Web 会话，API Key 一律拒绝；用户 AI 配置按用户隔离、API Key 加密存储不回显；AI URL 禁止内网/本机；LLM 输出必须经 DOMPurify fail closed；仅所有者未锁定节点可用。
 - 读取与审批：不读取 `.env` / 密钥 / 生产数据 / 数据库 / 无关目录；高风险动作需负责人批准（宪法 §13.5）；不得未经审批直接改长期规则。
 - 仓库卫生：不提交 `.env`、密钥、数据文件、模型。
 

@@ -223,10 +223,12 @@ def create_app() -> Flask:
     from ..routes.auth import auth_bp
     from ..routes.views import views_bp
     from ..routes.admin import admin_bp
+    from ..routes.ai import ai_bp
 
     app.register_blueprint(auth_bp, url_prefix='/api/auth')
     app.register_blueprint(views_bp, url_prefix='/api')
     app.register_blueprint(admin_bp, url_prefix='/api/admin')
+    app.register_blueprint(ai_bp, url_prefix='/api/ai')
 
     with app.app_context():
         db.create_all()

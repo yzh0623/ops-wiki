@@ -372,6 +372,7 @@ const Auth = (() => {
           document.getElementById('login-password').value = '';
           document.getElementById('auth-overlay').style.display = 'none';
           updateUI();
+          if (typeof AI !== 'undefined' && AI.refreshConfig) AI.refreshConfig();
           if (typeof Tree !== 'undefined' && Tree.setCurrentUserId) Tree.setCurrentUserId(data.id);
           if (typeof Tree !== 'undefined' && Tree.loadTree) Tree.loadTree();
           // 初始密码账号：登录后强制改密，改完才能继续使用
@@ -430,6 +431,7 @@ const Auth = (() => {
       } catch (_) {}
       currentUser = null;
       pendingLoginPassword = '';
+      if (typeof AI !== 'undefined' && AI.reset) AI.reset();
       if (typeof Tree !== 'undefined' && Tree.resetCurrentUserId) {
         Tree.resetCurrentUserId();
       }
@@ -532,6 +534,7 @@ const Auth = (() => {
     const btnLogout = document.getElementById('btn-logout');
     const btnAdmin = document.getElementById('btn-admin');
     const btnProfile = document.getElementById('btn-profile');
+    const btnAiSettings = document.getElementById('btn-ai-settings');
     const btnFixImages = document.getElementById('btn-fix-images');
     if (currentUser) {
       const label = currentUser.nickname || currentUser.email || '';
@@ -542,6 +545,7 @@ const Auth = (() => {
       if (USER_MENU) USER_MENU.style.display = '';
       btnLogout.style.display = '';
       btnProfile.style.display = '';
+      if (btnAiSettings) btnAiSettings.style.display = '';
       btnAdmin.style.display = currentUser.is_admin ? '' : 'none';
       if (btnFixImages) btnFixImages.style.display = '';
     } else {
@@ -551,6 +555,7 @@ const Auth = (() => {
       closeUserMenu();
       btnLogout.style.display = 'none';
       btnProfile.style.display = 'none';
+      if (btnAiSettings) btnAiSettings.style.display = 'none';
       btnAdmin.style.display = 'none';
       if (btnFixImages) btnFixImages.style.display = 'none';
     }
@@ -563,6 +568,7 @@ const Auth = (() => {
         currentUser = await res.json();
         document.getElementById('auth-overlay').style.display = 'none';
         updateUI();
+        if (typeof AI !== 'undefined' && AI.refreshConfig) AI.refreshConfig();
         if (typeof Tree !== 'undefined' && Tree.setCurrentUserId) Tree.setCurrentUserId(currentUser.id);
         if (typeof Tree !== 'undefined' && Tree.loadTree) Tree.loadTree();
         // 会话恢复的初始密码账号同样必须先改密

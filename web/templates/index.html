@@ -34,6 +34,7 @@
         </button>
         <div id="user-menu-pop" class="user-menu-pop" role="menu">
           <button id="btn-profile" type="button" class="menu-item" role="menuitem" data-i18n="nav.profile">Account</button>
+          <button id="btn-ai-settings" type="button" class="menu-item" role="menuitem" data-i18n="nav.aiSettings">AI settings</button>
           <button id="btn-api-docs" type="button" class="menu-item" role="menuitem" data-i18n="nav.apiDocs">API Docs</button>
           <button id="btn-fix-images" type="button" class="menu-item" role="menuitem" data-i18n="nav.fixImages">Fix images</button>
           <button id="btn-admin" type="button" class="menu-item" role="menuitem" data-i18n="nav.admin">User Management</button>
@@ -121,6 +122,14 @@
           </div>
         </div>
         <div class="toolbar-right">
+          <div id="ai-toolbar" class="ai-toolbar" style="display:none" role="toolbar" data-i18n-aria="ai.toolbar" aria-label="AI tools">
+            <button id="btn-ai-polish" type="button" class="btn btn-sm ai-tool-btn" data-i18n-title="ai.polishFullHint" data-i18n-aria="ai.polishFull" title="Polish article (AI revises the whole article for review)" aria-label="Polish article">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/></svg>
+            </button>
+            <button id="btn-ai-verify" type="button" class="btn btn-sm ai-tool-btn" data-i18n-title="ai.verifyFullHint" data-i18n-aria="ai.verifyFull" title="Verify article (web-check facts with citations)" aria-label="Verify article">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+            </button>
+          </div>
           <span id="save-status" class="save-status" aria-live="polite"></span>
           <span id="readonly-badge" class="readonly-badge" style="display:none" data-i18n="editor.readonly">Read-only</span>
           <button id="btn-lock" class="btn btn-sm btn-lock" style="display:none" data-i18n-title="editor.lockPassword" title="Password lock" data-i18n-aria="editor.lockPassword" aria-label="Password lock">
@@ -144,6 +153,24 @@
           <div id="doc-title-bar">
             <input id="doc-title-input" class="doc-title-input" type="text" autocomplete="off"
                    data-i18n-placeholder="editor.titlePlaceholder" placeholder="Untitled" />
+          </div>
+          <!-- AI 分屏对比：左原文 / 右结果，段落间虚线映射 / AI split view: original vs result with dashed connectors -->
+          <div id="ai-split-view" class="ai-split-view" style="display:none">
+            <div class="ai-split-pane ai-split-left">
+              <div class="ai-pane-header">
+                <span data-i18n="ai.original">Original</span>
+              </div>
+              <div id="ai-left-blocks" class="ai-blocks"></div>
+            </div>
+            <div class="ai-split-divider" aria-hidden="true"></div>
+            <div class="ai-split-pane ai-split-right">
+              <div class="ai-pane-header">
+                <span id="ai-right-title" data-i18n="ai.result">Result</span>
+                <button id="btn-ai-exit" type="button" class="ai-exit-btn" data-i18n="ai.exit">Exit</button>
+              </div>
+              <div id="ai-right-blocks" class="ai-blocks"></div>
+            </div>
+            <svg id="ai-dashes" class="ai-dashes" aria-hidden="true"></svg>
           </div>
           <div id="html-preview" class="block-stack">
             <div id="block-list" class="block-list"></div>
@@ -287,6 +314,13 @@
     <div class="context-menu-item" data-action="transfer">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
       <span data-i18n="tree.transfer">Transfer ownership</span>
+    </div>
+  </div>
+
+  <!-- 编辑区选中文本右键菜单（AI 润色）/ Editor selection context menu (AI polish) -->
+  <div id="ai-selection-menu" class="context-menu ai-selection-menu" style="display:none">
+    <div class="context-menu-item" id="ai-selection-polish-item" data-action="ai-polish-selection">
+      <span data-i18n="ai.polishSelection">AI polish</span>
     </div>
   </div>
 
@@ -485,6 +519,33 @@
     </div>
   </div>
 
+  <!-- AI 供应商设置（每个租户/账号独立配置）/ AI provider settings (per tenant/account) -->
+  <div id="ai-settings-overlay" class="overlay" style="display:none">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 data-i18n="ai.settingsTitle">AI provider settings</h3>
+        <button type="button" class="btn-close" data-close="ai-settings-overlay" data-i18n-aria="common.close" aria-label="Close">&times;</button>
+      </div>
+      <p class="dialog-hint" data-i18n="ai.settingsHint">Configure an OpenAI-compatible provider. The API key is stored encrypted and never returned to the browser.</p>
+      <label class="profile-label" data-i18n="ai.urlLabel">API URL</label>
+      <div class="form-field">
+        <input type="url" id="ai-url" data-i18n-placeholder="ai.urlPlaceholder" placeholder="https://api.openai.com/v1" autocomplete="off" />
+      </div>
+      <label class="profile-label" data-i18n="ai.apiKeyLabel">API Key</label>
+      <div class="form-field">
+        <input type="password" id="ai-apikey" data-i18n-placeholder="ai.apiKeyPlaceholder" placeholder="Enter API key" autocomplete="off" />
+      </div>
+      <p class="dialog-hint" id="ai-apikey-hint"></p>
+      <label class="profile-label" data-i18n="ai.modelLabel">Model</label>
+      <div class="form-field">
+        <input type="text" id="ai-model" data-i18n-placeholder="ai.modelPlaceholder" placeholder="e.g. gpt-4o-mini" autocomplete="off" />
+      </div>
+      <p class="dialog-hint" data-i18n="ai.adminConfigHint">Max output tokens, reasoning effort and context window are configured by the administrator in .env.</p>
+      <button id="btn-ai-settings-save" type="button" class="btn btn-primary btn-full" style="margin-top:16px" data-i18n="common.save">Save</button>
+      <p class="auth-error" id="ai-settings-error"></p>
+    </div>
+  </div>
+
   <!-- 管理员：编辑用户弹窗 / Admin: edit user dialog -->
   <div id="user-edit-overlay" class="overlay" style="display:none">
     <div class="modal">
@@ -538,6 +599,7 @@
   <script src="/static/js/i18n.js"></script>
   <script src="/static/js/auth.js"></script>
   <script src="/static/js/editor.js"></script>
+  <script src="/static/js/ai.js"></script>
   <script src="/static/js/tree.js"></script>
   <script src="/static/js/semantic.js"></script>
   <script src="/static/js/images.js"></script>

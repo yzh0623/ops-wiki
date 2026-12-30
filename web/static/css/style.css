@@ -3187,7 +3187,7 @@ button:disabled {
 .rich-editor .vditor-ir > pre.vditor-reset::after {
   content: "";
   display: block;
-  height: var(--editor-tail-height, 60vh) !important;
+  height: var(--editor-tail-height, 30vh) !important;
 }
 
 .rich-editor .vditor-ir > pre.vditor-reset::-webkit-scrollbar {
@@ -3291,21 +3291,31 @@ body.rich-mode #btn-insert-image,
   display: none;
 }
 
-/* 富文本模式下，外层工具栏只保留右侧的保存提示与锁定按钮，收成一条窄带 / in rich mode the outer toolbar keeps only the save indicator and lock button on the right, as a narrow strip */
+/* 富文本模式：整行外层工具栏隐藏，AI 按钮 / 锁定 / 保存提示移入 Vditor 工具栏右侧 / in rich mode the outer toolbar row is hidden; AI buttons, lock and save indicator are docked into the Vditor toolbar */
 body.rich-mode #toolbar {
-  height: 40px;
-  min-height: 40px;
-  padding: 0 var(--space-6);
-  background: transparent;
-  border-bottom: 0;
-}
-
-body.rich-mode #toolbar .toolbar-left {
   display: none;
 }
 
-body.rich-mode .toolbar-right {
+.vditor-rich-controls {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.vditor-rich-controls .ai-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.vditor-rich-controls .save-status {
+  margin-right: 0;
+}
+
+.vditor-rich-controls .btn-lock {
+  margin: 0;
 }
 
 /* 单块渲染失败：只破坏这一块，原始 Markdown 一并给出便于修复 / A failed block only breaks itself and shows its raw Markdown */
@@ -3330,5 +3340,317 @@ body.rich-mode .toolbar-right {
   color: var(--color-text-muted);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* ============================================================
+   AI 助手：工具条按钮 / 分屏对比 / 虚线映射 / 选区云朵气泡
+   AI assistant: toolbar buttons, split comparison, dashed
+   connectors and the floating selection bubble.
+   ============================================================ */
+
+.ai-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ai-toolbar .ai-tool-btn {
+  min-width: 30px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--color-text-muted);
+  border-radius: var(--radius-sm);
+}
+
+.ai-toolbar .ai-tool-btn:hover:not(:disabled) {
+  background: var(--color-bg-hover-btn);
+  color: var(--color-text-body);
+}
+
+.ai-toolbar .ai-tool-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.rich-editor .vditor-toolbar {
+  display: flex;
+  align-items: center;
+}
+
+/* 分屏激活时隐藏原有的富文本/块只读视图，显示 AI 对比视图 */
+#split-editor.ai-active #html-preview,
+#split-editor.ai-active #vditor-editor {
+  display: none !important;
+}
+
+.ai-split-view {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--color-bg-page);
+}
+
+.ai-split-pane {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ai-split-divider {
+  width: 1px;
+  height: 100%;
+  background: var(--color-border);
+}
+
+.ai-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  height: 38px;
+  padding: 0 var(--space-5);
+  box-sizing: border-box;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--color-border-light);
+  background: var(--color-bg-hover-btn);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.ai-exit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-toolbar);
+  color: var(--color-text-muted);
+  border-radius: var(--radius-sm);
+  padding: 0 8px;
+  font-size: var(--font-size-xs);
+  font-family: var(--font-family);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ai-exit-btn:hover {
+  color: var(--color-text-body);
+  border-color: var(--color-border-input);
+}
+
+.ai-blocks {
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-5) 32vh;
+}
+
+.ai-left-block {
+  padding: var(--space-3) 0;
+  margin: 0 0 var(--space-2);
+  line-height: 1.75;
+  color: var(--color-text-body);
+}
+
+.ai-left-block pre,
+.ai-result-content pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ai-result-block {
+  position: relative;
+  margin: 0 0 var(--space-5);
+  padding: var(--space-4) var(--space-4) 48px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-toolbar);
+  line-height: 1.75;
+  color: var(--color-text-body);
+}
+
+.ai-result-block.ai-evidence-block {
+  border-style: dashed;
+  border-color: var(--color-accent);
+}
+
+.ai-result-content > :first-child {
+  margin-top: 0;
+}
+
+.ai-result-content > :last-child {
+  margin-bottom: 0;
+}
+
+.ai-evidence-heading {
+  margin-bottom: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.ai-block-actions {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--space-3);
+  display: flex;
+  gap: var(--space-2);
+}
+
+.ai-block-actions .ai-cancel-btn,
+.ai-block-actions .ai-apply-btn {
+  padding: 3px 10px;
+  font-size: var(--font-size-xs);
+}
+
+.ai-loading {
+  padding: var(--space-6);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+.ai-result-block.is-streaming .ai-result-content::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  background: var(--color-primary);
+  opacity: 0.45;
+  animation: ai-cursor-blink 1s steps(1) infinite;
+}
+
+@keyframes ai-cursor-blink {
+  50% { opacity: 0; }
+}
+
+.ai-dashes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 3;
+}
+
+.ai-dashes path {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 5;
+  opacity: 0.75;
+}
+
+/* 选中文字右键菜单 / Selection context menu */
+.ai-selection-menu {
+  z-index: var(--z-context);
+  min-width: 120px;
+}
+
+/* 选区润色浮动云朵气泡 / Floating cloud bubble for selection polish */
+.ai-selection-bubble {
+  position: fixed;
+  z-index: 900;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  padding: 14px 16px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 26px;
+  background: var(--color-bg-toolbar);
+  box-shadow: var(--shadow-lg, 0 18px 40px -18px rgba(40, 32, 20, 0.28));
+  color: var(--color-text-body);
+  font-family: var(--font-family);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+}
+
+/* 气泡与选中区域的虚线 / 箭头 / 选区描边 / Dashed connector, arrow and selection outline */
+.ai-bubble-connector {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 899;
+  overflow: visible;
+}
+
+.ai-bubble-connector line {
+  stroke: var(--color-accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 5;
+  opacity: 0.85;
+}
+
+.ai-bubble-connector polygon {
+  fill: var(--color-accent);
+  opacity: 0.9;
+}
+
+.ai-bubble-connector rect.ai-selection-outline {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  opacity: 0.85;
+}
+
+.ai-bubble-content {
+  max-height: 55vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.ai-bubble-content p:first-child {
+  margin-top: 0;
+}
+
+.ai-bubble-content p:last-child {
+  margin-bottom: 0;
+}
+
+.ai-bubble-loading {
+  color: var(--color-text-muted);
+}
+
+.ai-bubble-error {
+  color: var(--color-danger);
+}
+
+.ai-bubble-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.ai-bubble-actions .ai-cancel-btn,
+.ai-bubble-actions .ai-apply-btn {
+  padding: 3px 10px;
+  font-size: var(--font-size-xs);
 }
 

@@ -162,6 +162,44 @@ EN = {
     '语义检索不可用：缺少 embedding 依赖或模型文件': 'Semantic search unavailable: missing embedding dependencies or model files',
     '语义检索初始化失败，请查看服务日志': 'Semantic search failed to initialize; check the service logs',
     '语义检索查询失败': 'Semantic search query failed',
+    # AI 供应商与润色 / 校验 / 选中润色 / AI provider and polish / verify / selection
+    'AI 服务未配置，请先在账号菜单中配置 AI 供应商':
+        'AI provider is not configured. Please set it up in the account menu first',
+    'AI URL 不能为空': 'AI URL is required',
+    'AI 地址不合法': 'Invalid AI URL',
+    'AI 地址不能指向内网或本机地址':
+        'AI URL cannot point to a private or local address',
+    '请填写模型名称': 'Model name is required',
+    '模型名称过长': 'Model name is too long',
+    'max_tokens 必须为正整数': 'max_tokens must be a positive integer',
+    'max_tokens 超出允许范围': 'max_tokens is out of range',
+    'API Key 过长': 'API key is too long',
+    '请填写 API Key': 'API key is required',
+    '当前账号缺少加密密钥，无法保存 AI 配置':
+        'This account has no encryption key; AI configuration cannot be saved',
+    'AI 配置无效': 'Invalid AI configuration',
+    'AI 配置已保存': 'AI configuration saved',
+    'AI 配置解密失败，请重新保存 AI 配置':
+        'Failed to decrypt AI configuration; please save it again',
+    '服务器未安装 openai SDK': 'The openai SDK is not installed on the server',
+    'AI 服务请求失败': 'AI service request failed',
+    'AI 服务返回内容为空': 'AI service returned empty content',
+    'AI 服务返回格式无效': 'AI service returned invalid format',
+    '文章分段无效': 'Invalid article blocks',
+    '文章分段过多': 'Too many article blocks',
+    '文章内容过长': 'Article content is too long',
+    '文章内容超出上下文窗口': 'Article content exceeds the model context window',
+    '文章内容为空': 'Article content is empty',
+    'AI 未能生成检索关键词': 'AI could not generate search queries',
+    '联网搜索失败，请稍后重试': 'Web search failed; please try again later',
+    '联网搜索未返回结果': 'Web search returned no results',
+    '选中文本不能为空': 'Selected text is empty',
+    '选中文本过长': 'Selected text is too long',
+    '节点不存在': 'Node not found',
+    '请求格式无效': 'Invalid request format',
+    'API 密钥无法使用 AI 功能': 'API keys cannot use AI features',
+    '只有所有者才能使用 AI 功能': 'Only the owner can use AI features',
+    '锁定文章无法使用 AI 功能': 'Locked articles cannot use AI features',
 }
 
 

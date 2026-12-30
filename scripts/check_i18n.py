@@ -29,7 +29,7 @@ JS_DIR = os.path.join(ROOT, 'web', 'static', 'js')
 HTML_PATH = os.path.join(ROOT, 'web', 'templates', 'index.html')
 I18N_JS = os.path.join(JS_DIR, 'i18n.js')
 ROUTES = [os.path.join(ROOT, 'src', 'ops_wiki', 'routes', name)
-          for name in ('views.py', 'auth.py', 'admin.py')]
+          for name in ('views.py', 'auth.py', 'admin.py', 'ai.py')]
 
 CJK = re.compile(r'[\u4e00-\u9fff]')
 BLOCK_COMMENT = re.compile(r'/\*.*?\*/', re.S)

@@ -1,3 +1,6 @@
 id,first_seen,task_id,fingerprint,severity,occurrences,evidence,status,handled_by,rule_target
 OBS-001,2026-12-30,TASK-001,api-key-test-session-cookie,P2,1,tests/test_document_protection.py - session cookie masked API key auth in tests; use session-less client,closed,agent,test
 OBS-002,2026-12-30,TASK-002,font-cdn-download-timeout,P2,1,jsdelivr font download timed out; switched to official gstatic Noto Serif SC and local woff2 conversion,closed,agent,none
+OBS-003,2026-12-30,TASK-003,bing-redirect-host,P2,1,Bing www host redirected to cn.bing.com; web_search uses https://cn.bing.com/search directly,closed,agent,none
+OBS-004,2026-12-30,TASK-004,bubble-overlays-toolbar,P2,1,user feedback: floating bubble covered Vditor toolbar on scroll; constrained to editor bounds below toolbar and z-index 900,closed,agent,test
+OBS-005,2026-12-30,TASK-004,split-pane-height-mismatch,P2,1,user feedback: split pane heights differed; CSS grid equal rows and fixed 38px pane headers,closed,agent,test

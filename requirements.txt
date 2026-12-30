@@ -21,5 +21,7 @@ numpy==1.26.4
 torch==2.2.2+cpu
 transformers==4.51.3
 huggingface_hub==0.36.2
+# AI 供应商（OpenAI 兼容接口）/ AI provider (OpenAI-compatible API)
+openai==3.76.1
 # 自动化测试（pytest）/ Automated tests
 pytest==9.2.0

@@ -12,6 +12,7 @@
 | 编辑区布局与设计令牌 | `web/static/css/style.css` |
 | CSP 三个 Vditor sha256 哈希 | `src/ops_wiki/core/app.py::_APP_CSP` |
 | 阅读位置 API | `src/ops_wiki/routes/views.py`（`GET /api/nodes/{id}`、`PUT /api/nodes/{id}/read-position`） |
+| AI 编辑接口（分屏应用 / 证据 / 选区替换） | `web/static/js/editor.js`（`getContent` / `splitBlocks` / `getAiState` / `applyAiBlock` / `appendAiEvidence` / `notifyExternalAiEdit` / `replaceSelectionFallback`）、`web/static/js/ai.js` |
 | 本地 vendor | `web/static/vendor/vditor/`、`mermaid.min.js`、`katex.*`、`purify.min.js` |
 
 ## 不变量（必须保持）

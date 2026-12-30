@@ -9,9 +9,9 @@
 
 # ops-wiki 项目宪法（Constitution）
 
-> **版本**：2.2.0
+> **版本**：2.3.2
 > **批准日期**：2026-12-30
-> **基线来源**：2026-12-11 版 `AGENTS.md`（账号闭环 / Vditor 富文本编辑 / 设计基线）拆分与扩充；2026-12-30 按负责人指令增补项目事实、外部依赖、审批矩阵与 Vibe Coding 治理规则；同日确认预算 / 审批口径，引入 pytest 自动化测试并本地化思源宋体
+> **基线来源**：2026-12-11 版 `AGENTS.md`（账号闭环 / Vditor 富文本编辑 / 设计基线）拆分与扩充；2026-12-30 按负责人指令增补项目事实、外部依赖、审批矩阵与 Vibe Coding 治理规则；同日确认预算 / 审批口径，引入 pytest 自动化测试、本地化思源宋体，并新增用户级 AI 供应商与润色 / 校验功能
 > **适用范围**：ops-wiki 仓库内的全部代码、配置、脚本、文档与协作流程
 > **冲突顺序**：用户当前指令 > 本宪法 > `AGENTS.md` > `docs/architecture.md` / ADR / 模板 > 现有代码
 > **效力**：本宪法是项目最高约束。任何 PR、脚本或 AI 生成变更都必须先通过本宪法的合规检查；违反「红线」的变更一律拒绝。
@@ -427,6 +427,7 @@ Trivial 变更（错别字、注释、纯样式微调、不改变行为的重构
 - ❌ 在 API 文档（JSON / 界面 / README）里宣称可写能力，或文档所列接口与实际权限不一致；❌ 把真实 API Key 写进示例、截图或仓库。
 - ❌ 在顶栏恢复多个并列操作按钮，或绕过设计令牌散落硬编码配色。
 - ❌ 伪造验证结果。
+- ❌ 允许 API Key 使用 AI 功能或读取 / 修改 AI 供应商配置；在 AI 功能中明文存储 / 日志记录 / 回显用户 API Key；把用户配置的 AI URL 指向内网 / 本机地址（SSRF）；渲染 LLM 输出绕过 DOMPurify。
 - ❌ 让 AI 读取 `.env`、密钥 / 证书 / 令牌、生产数据库 / 数据目录、客户数据、备份或与当前任务无关的目录（未经用户当次明确批准并脱敏）。
 - ❌ 把没有仓库文件证据的架构猜测写成既定事实；新项目或缺失证据时必须标注为「架构提案 / 待验证」。
 - ❌ 未经负责人审批直接执行高风险动作（生产部署 / 不可逆数据操作 / 权限或安全变更 / 第三方接入 / 付费资源 / 依赖升级），或未经审批把问题观察直接提升为长期规则；除负责人当次明确指示外，AI 只能提出「修改建议」。
@@ -492,6 +493,9 @@ Trivial 变更（错别字、注释、纯样式微调、不改变行为的重构
 | 2.0.0 | 2026-12-29 | 将 `AGENTS.md` 拆分为宪法 / 架构 / ADR / 模板 / 流程体系；废止「不新增文档」旧规则，建立文档治理与质量门禁 |
 | 2.1.0 | 2026-12-30 | 增补项目事实 / 外部依赖 / 审批矩阵（§13）与 Vibe Coding 工作纪律 / 规则晋升 / 问题观察（§14）；新增读取边界、证据要求与规则变更红线 |
 | 2.2.0 | 2026-12-30 | 负责人确认：预算暂无上限、审批人按 CODEOWNERS、不修改 GitLab 任何配置、P2/P3 阈值保持 ≥3；引入 pytest 自动化测试（verify.sh 运行）；字体改用本地 vendor 思源宋体并移除 Google Fonts 外部字体域名 |
+| 2.3.0 | 2026-12-30 | 新增用户级 AI 供应商配置（OpenAI SDK / 加密 Key）与全文润色 / 全文校验（Bing 搜索 + 引用重排）/ 选中文字 AI 润色；登记 AI 与搜索外部调用并补充红线 |
+| 2.3.1 | 2026-12-30 | AI 体验迭代：`OPS_WIKI_AI_REASONING_EFFORT` / `OPS_WIKI_AI_CONTEXT_WINDOW` 配置化、max_tokens 上限改由上下文窗口约束、SSE 流式输出、工具栏图标移入 Vditor toolbar、分屏同步滚动与气泡边界/增长修复 |
+| 2.3.2 | 2026-12-30 | AI 设置细化：`OPS_WIKI_AI_MAX_TOKENS`（默认 131072）改为管理员 `.env` 配置并移除界面输入；SVG 工具栏图标增加中英文 hover 提示；移除气泡左侧小圆装饰 |
 
 ---
 
@@ -528,7 +532,9 @@ Trivial 变更（错别字、注释、纯样式微调、不改变行为的重构
 | Embedding 模型下载 | `./run.sh model` 通过 `huggingface_hub.snapshot_download` 访问 Hugging Face（或 `--mirror`） | **仅初始化阶段网络访问**；运行时不再联网 | `scripts/download_model.py` |
 | 依赖安装 | pip / conda（PyPI、`download.pytorch.org`） | **仅环境初始化阶段网络访问** | `requirements.txt`、`run.sh` |
 | `.doc` 转换 | 本机 LibreOffice headless 子进程 | 本地外部进程（非网络） | `routes/views.py::_convert_with_libreoffice` |
-| 支付 / 统计 / 遥测 / LLM API | 无 | 当前不涉及；新增需负责人审批 | — |
+| AI 供应商（每用户配置） | 用户配置的 OpenAI 兼容 `url`（`ai_provider_config`） | **用户触发的第三方调用**（全文润色 / 全文校验 / 选中润色，支持 SSE 流式）；仅 Web 会话、所有者未锁定节点、限流 10/min；API Key 加密存储不回显；URL 禁止内网 / 本机；`reasoning_effort`、上下文窗口与最大输出 `max_tokens` 由 `.env` 配置（默认 `high` / `1000000` / `131072`，max_tokens 受上下文窗口约束且不在界面暴露） | `services/ai_provider.py`、`routes/ai.py`、`web/static/js/ai.js`、`core/config.py` |
+| 互联网搜索（全文校验） | `https://cn.bing.com/search` | **用户触发的外部请求**：LLM 生成检索词后抓取公开搜索结果（仅标题 / URL / 摘要，超时 (5,15)、响应 ≤1.5MB、公网主机校验） | `services/web_search.py` |
+| 支付 / 统计 / 遥测 / 其他 LLM API | 无 | 除已登记的 AI 供应商与 Bing 搜索外不涉及；新增需负责人审批 | — |
 
 - **MUST**：新增或更换第三方接口、外部域名、数据外发前，必须更新 `docs/architecture.md`、补 spec 并获负责人批准，评估数据最小化、SSRF、隐私、CSP 与离线降级。
 - **MUST**：前端字体必须本地 vendor（当前为思源宋体 / Noto Serif SC，SIL OFL 1.1）；CSP 的字体来源仅允许 `'self'`；`verify.sh` 会检查外部字体域名引用与字体文件存在。
